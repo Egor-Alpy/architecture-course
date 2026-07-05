@@ -2,28 +2,370 @@
 title: 'Sync vs Async: где граница'
 order: 16
 level: 5
-status: draft
-description: 'Асинхронность в Python. Когда async оправдан, когда нет. GIL, event loop, structured concurrency.'
+status: published
+description: 'Асинхронность в Python. Когда async оправдан, когда нет. Event loop, structured concurrency, blocking-код в async — типичные ошибки.'
 tldr:
-  - 'Async ≠ параллелизм. asyncio — одна нить.'
-  - 'Async оправдан для I/O-bound задач с большим числом ожиданий.'
-  - 'CPU-bound код в async — тормозит event loop.'
+  - 'async ≠ параллелизм. asyncio — одна нить. GIL никуда не делся.'
+  - 'async оправдан для I/O-bound задач с большим числом ожиданий. Для CPU-bound — не подходит.'
   - 'Structured concurrency (TaskGroup, anyio) сильно снижает сложность управления задачами.'
+  - 'CancelledError — не exception в обычном смысле. Игнорирование = потерянный cancel.'
 sources:
   - hettinger-async
   - rossum-asyncio
-tags: [async, python, concurrency]
+  - kleppmann-ddia
+tags: [async, python, concurrency, asyncio, structured-concurrency]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 5.
+## Что решает async
 
-Темы:
+Классический сценарий: сервис делает 10 HTTP-запросов подряд, каждый по 200ms. Синхронно — 2 секунды суммарно. Async — 200ms суммарно (все запросы конкурентно).
 
-- Event loop, coroutine, await, cancel.
-- I/O-bound vs CPU-bound — почему asyncio для второго не подходит.
-- Structured concurrency: TaskGroup (Python 3.11+), anyio, trio.
-- Timeouts и cancel — CancelledError не exception.
-- Async в тестах: pytest-asyncio.
-- Когда стоит async, когда нет.
+Магии нет: **пока один запрос ждёт ответа от сети, event loop переключается на другой**. Всё в одной нити.
+
+<Definition term="Event loop" en="цикл событий">
+Цикл, который управляет корутинами: пока одна ожидает I/O, запускает следующую готовую. Одна нить, множество задач в параллель по времени.
+</Definition>
+
+**Важно:** async — про **concurrency** (одновременное выполнение по времени), не про **parallelism** (одновременное выполнение по CPU). Настоящий параллелизм в Python — через `multiprocessing`, `subprocess` или C-расширения.
+
+## Когда async оправдан
+
+<Steps>
+<>
+**I/O-bound с высоким числом ожиданий.** HTTP-клиент к внешним API, БД, брокер сообщений. Пока идёт сеть — событийный цикл делает полезную работу.
+</>
+<>
+**Множество конкурентных подключений.** WebSocket-сервер, чат, real-time API. 10k коннекций — норма на одном процессе.
+</>
+<>
+**Задачи с fan-out.** Один запрос порождает несколько зависимых. `asyncio.gather` — 5 запросов параллельно, ждём максимум одного.
+</>
+</Steps>
+
+## Когда async НЕ оправдан
+
+<Steps>
+<>
+**CPU-bound.** Обработка изображений, ML-инференс, шифрование, парсинг больших файлов. Async не даёт параллелизма — только замедляет из-за overhead event loop.
+</>
+<>
+**Скрипт-однодневка.** 100 строк процедурного кода. Sync проще пишется, отлаживается, поддерживается.
+</>
+<>
+**Внутренний инструмент с одним пользователем.** CLI, cron-задача. Async — оверхэд без выгоды.
+</>
+<>
+**Legacy-кодовая база на sync с одной async-задачей.** Смешение sync и async — источник багов. Либо всё sync, либо всё async.
+</>
+</Steps>
+
+## Как правильно: базовый async
+
+```python
+import asyncio
+import httpx
+
+async def fetch(client: httpx.AsyncClient, url: str) -> dict:
+    response = await client.get(url)
+    response.raise_for_status()
+    return response.json()
+
+async def fetch_all(urls: list[str]) -> list[dict]:
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        tasks = [fetch(client, url) for url in urls]
+        return await asyncio.gather(*tasks)
+
+# запуск:
+asyncio.run(fetch_all(['https://api1', 'https://api2', ...]))
+```
+
+Ключевые моменты:
+- `async def` = корутина, возвращает `Coroutine`, не результат.
+- `await` — точка, где event loop может переключиться.
+- `asyncio.gather(*tasks)` — параллельный запуск, ждём всех.
+- `asyncio.run(...)` — точка входа программы.
+
+## Structured Concurrency
+
+<Definition term="Structured concurrency" en="структурная конкурентность">
+Подход, при котором время жизни всех запущенных задач ограничено видимой областью кода. Задача, не завершившаяся к выходу из области — либо отменяется, либо блок ждёт её.
+</Definition>
+
+Python 3.11+ ввёл `TaskGroup`:
+
+```python
+import asyncio
+
+async def process_items(items):
+    async with asyncio.TaskGroup() as tg:              # [!code highlight]
+        for item in items:
+            tg.create_task(handle_item(item))
+    # к этой точке все задачи гарантированно завершились
+```
+
+Преимущества над `asyncio.gather`:
+- Отмена: если одна задача упала, остальные автоматически отменяются.
+- Exception grouping: несколько ошибок агрегируются в `ExceptionGroup`.
+- Ресурсы освобождаются при выходе — никаких «забытых» задач.
+
+<Aside title="anyio для более старого Python">
+До 3.11 (или для универсальности между asyncio и trio) — [anyio](https://anyio.readthedocs.io/) даёт `create_task_group()` с той же семантикой:
+
+```python
+import anyio
+
+async def process_items(items):
+    async with anyio.create_task_group() as tg:
+        for item in items:
+            tg.start_soon(handle_item, item)
+```
+
+Работает на 3.8+, портирует TaskGroup обратно.
+</Aside>
+
+## Timeouts и cancellation
+
+`asyncio.timeout()` — стандартный способ ограничить время выполнения:
+
+```python
+async def call_with_deadline(url: str) -> dict:
+    try:
+        async with asyncio.timeout(3.0):                # [!code highlight]
+            return await fetch(url)
+    except asyncio.TimeoutError:
+        logger.warning('timeout for %s', url)
+        raise
+```
+
+При таймауте `CancelledError` пробрасывается в корутину. Если она обрабатывается `try/except Exception` — cancel *может быть* потерян.
+
+<Callout kind="pitfall" title="CancelledError — не Exception">
+```python bad
+async def bad_task():
+    try:
+        await do_something()
+    except Exception:            # !!  # [!code highlight]
+        logger.error('oops')
+        # CancelledError НЕ пробрасывается — task не отменится
+```
+
+В Python 3.8+ `CancelledError` наследуется от `BaseException`, а не `Exception`. Но всё равно легко перехватить неаккуратной обработкой.
+
+Правильно:
+```python
+async def good_task():
+    try:
+        await do_something()
+    except asyncio.CancelledError:
+        # cleanup
+        raise                    # обязательно re-raise
+    except Exception:
+        logger.error('oops')
+```
+</Callout>
+
+## Blocking-код в async — типичные ошибки
+
+Одна `time.sleep(1)` в async-функции блокирует **весь event loop** на секунду. Все параллельные корутины стоят.
+
+Симптомы:
+- Задачи, которые должны параллельно, идут последовательно.
+- Один клиент замораживает всех.
+- P99 latency скачет непредсказуемо.
+
+**Что блокирует event loop:**
+- `time.sleep()` вместо `await asyncio.sleep()`.
+- `requests` вместо `httpx`/`aiohttp`.
+- Синхронные драйверы БД (`psycopg2` вместо `asyncpg`).
+- CPU-bound код (парсинг, шифрование, ML).
+- `open()`/`read()` больших файлов.
+
+**Как обходить:**
+- Синхронный I/O → `asyncio.to_thread(func, *args)`. Запускает в отдельной нити.
+- CPU-bound → `ProcessPoolExecutor` через `loop.run_in_executor`.
+- Мониторинг: [`asyncio` debug mode](https://docs.python.org/3/library/asyncio-dev.html#asyncio-debug-mode) — логирует блокирующие корутины.
+
+```python
+async def call_legacy_sync_api(payload):
+    # sync-функция → offload в thread pool
+    result = await asyncio.to_thread(legacy_sync_call, payload)     # [!code highlight]
+    return result
+```
+
+## Sync внутри async: контекстные утечки
+
+```python bad
+async def handle_request(request):
+    user = await get_user(request.user_id)
+    log_metric(user)                    # sync, но быстро — вроде ок?  # [!code highlight]
+```
+
+`log_metric` открывает файл, синхронно пишет — 1-2ms. На запрос не критично. Но если под нагрузкой 10к RPS — эти 1-2ms суммируются, event loop замирает, throughput падает.
+
+**Правило:** любой блокирующий вызов в async-функции — источник латентности. Даже быстрый.
+
+## Как не надо
+
+### 1. Sync-запрос в async-функции
+
+```python bad
+async def handler(request):
+    data = requests.get('https://api').json()     # !!    # [!code highlight]
+    return process(data)
+```
+
+`requests` блокирует. Все параллельные обработчики ждут.
+
+Правильно: `httpx.AsyncClient` + `await client.get(...)`.
+
+### 2. Забытый await
+
+```python bad
+async def bad():
+    task = asyncio.create_task(work())    # запущено, но не ждём  # [!code highlight]
+    return 'done'                          # task может не завершиться
+```
+
+Fire-and-forget задача переживает функцию. Ошибка внутри неё не пробросится.
+
+Правильно: TaskGroup или явное ожидание `await task`.
+
+### 3. Слишком много одновременных задач
+
+```python bad
+async def download_many(urls):
+    async with httpx.AsyncClient() as client:
+        return await asyncio.gather(*[client.get(u) for u in urls])   # 10k urls
+```
+
+10k одновременных соединений съест ресурсы. Сервер отдающий тоже.
+
+Правильно: **семафор** для ограничения concurrency:
+
+```python
+async def download_many(urls, max_concurrent=20):
+    sem = asyncio.Semaphore(max_concurrent)                 # [!code highlight]
+
+    async def bounded(url):
+        async with sem:
+            return await client.get(url)
+
+    async with httpx.AsyncClient() as client:
+        return await asyncio.gather(*[bounded(u) for u in urls])
+```
+
+### 4. Смешение asyncio.run и уже работающего event loop
+
+```python bad
+async def outer():
+    asyncio.run(inner())               # !! RuntimeError: cannot be called   # [!code highlight]
+```
+
+`asyncio.run()` создаёт **новый** event loop. Внутри уже работающего — ошибка.
+
+Правильно: просто `await inner()`.
+
+### 5. Обработка CancelledError без re-raise
+
+Уже разбирали. `except Exception` может съесть отмену.
+
+## Trade-offs
+
+| Ситуация | Async оправдан | Sync |
+|--|--|--|
+| HTTP-сервер с 1000+ RPS | ✓ | |
+| Много одновременных внешних API | ✓ | |
+| WebSocket / SSE / real-time | ✓ | |
+| CPU-heavy обработка | | ✓ (или multiprocessing) |
+| Cron-задача 1 раз в сутки | | ✓ |
+| CLI-инструмент | | ✓ |
+| Легаси-код на sync, нужно 1 async-вызов | | ✓ (не смешивать) |
+
+## В твоём же коде
+
+Анонимизированный микросервис — правильный кандидат на async:
+- Получает сообщение из RabbitMQ (I/O).
+- Вызывает marketplace-api (I/O).
+- Пишет в PostgreSQL через asyncpg (I/O).
+- Публикует событие (I/O).
+
+Всё I/O-bound, async полностью оправдан. Стек: FastStream + httpx + SQLAlchemy async + asyncpg.
+
+Одна вещь, которая заслуживает внимания:
+- Использование `NullPool` для PgBouncer означает создание нового соединения на каждый запрос. Экономит memory на серверах, но увеличивает latency. При росте нагрузки может потребоваться пересмотр.
+
+## Дальнейшее чтение
+
+- **Raymond Hettinger.** [*Fear and Awaiting in Async.*](https://www.youtube.com/watch?v=E-1Y4kSsAFc) 2022. Обязательный доклад для понимания асинхронности в Python.
+- **Nathaniel J. Smith.** [*Notes on structured concurrency.*](https://vorpus.org/blog/notes-on-structured-concurrency-or-go-statement-considered-harmful/) Оригинал идеи structured concurrency, автор trio.
+- **Guido van Rossum.** [*PEP 3156: asyncio.*](https://peps.python.org/pep-3156/) Мотивация и дизайн.
+- **Python Docs.** [*asyncio.*](https://docs.python.org/3/library/asyncio.html) Официальная документация.
+- **anyio.** [*Documentation.*](https://anyio.readthedocs.io/) Универсальный API поверх asyncio и trio.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'sync-vs-async',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'asyncio позволяет...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Параллельно выполнять код на нескольких CPU-ядрах', correct: false, explanation: 'Это multiprocessing.' },
+          { id: 'b', label: 'Конкурентно выполнять I/O-bound задачи в одной нити через event loop', correct: true, explanation: 'Верно. Пока одна ждёт I/O, event loop переключается на другую.' },
+          { id: 'c', label: 'Обойти GIL для CPU-bound задач', correct: false, explanation: 'GIL не обходится через asyncio.' },
+          { id: 'd', label: 'Ускорить CPU-обработку', correct: false, explanation: 'Наоборот, добавляет overhead.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Что не так с except Exception внутри async-функции с точки зрения отмены?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Ничего, CancelledError — это Exception', correct: false, explanation: 'В Python 3.8+ CancelledError наследуется от BaseException, а не Exception.' },
+          { id: 'b', label: 'CancelledError может быть неаккуратно перехвачен и не пробросится — отмена потеряется', correct: true, explanation: 'Верно. Правильно — явно ловить CancelledError и re-raise.' },
+          { id: 'c', label: 'Замедляет выполнение', correct: false, explanation: 'Не про это.' },
+          { id: 'd', label: 'except Exception запрещён в async-функциях', correct: false, explanation: 'Не запрещён, но нужен осторожно.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Что делает asyncio.TaskGroup лучше asyncio.gather?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'При ошибке одной задачи автоматически отменяет остальные', correct: true, explanation: 'Верно. Structured concurrency.' },
+          { id: 'b', label: 'Гарантирует, что все задачи завершились к выходу из блока', correct: true, explanation: 'Верно. Никаких «забытых» задач.' },
+          { id: 'c', label: 'Быстрее в 10 раз', correct: false, explanation: 'Скорость сравнима.' },
+          { id: 'd', label: 'Работает с sync-кодом', correct: false, explanation: 'Только async.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'В async-функции вызов time.sleep(1) — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Нормально, приостанавливает только эту корутину', correct: false, explanation: 'Ошибка.' },
+          { id: 'b', label: 'Блокирует весь event loop на 1 секунду, все параллельные корутины стоят', correct: true, explanation: 'Верно. Классическая ошибка.' },
+          { id: 'c', label: 'Автоматически конвертируется в await asyncio.sleep', correct: false, explanation: 'Не конвертируется.' },
+          { id: 'd', label: 'Вызывает исключение', correct: false, explanation: 'Не вызывает, просто блокирует.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'CPU-bound задача (например, парсинг большого XML) в async-сервисе — как правильно?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Просто написать async def parse и await', correct: false, explanation: 'Блокирует event loop.' },
+          { id: 'b', label: 'Offload в отдельный процесс через loop.run_in_executor(ProcessPoolExecutor(), ...)', correct: true, explanation: 'Верно. Или через asyncio.to_thread для не GIL-heavy.' },
+          { id: 'c', label: 'Async не подходит для CPU — переписать всё на sync', correct: false, explanation: 'Слишком радикально — offload достаточно.' },
+          { id: 'd', label: 'Использовать asyncio.sleep(0) для yield', correct: false, explanation: 'Не решает проблему.' },
+        ],
+      },
+    ],
+  }}
+/>
