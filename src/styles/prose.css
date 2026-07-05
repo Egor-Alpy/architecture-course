@@ -113,31 +113,7 @@
   line-height: var(--leading-snug);
 }
 
-.prose code:not(pre code) {
-  padding: 0.15em 0.4em;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  font-size: 0.9em;
-  color: var(--text-primary);
-}
-
-.prose pre {
-  padding: var(--space-4) var(--space-5);
-  background: var(--bg-code);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  overflow-x: auto;
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-.prose pre code {
-  background: transparent;
-  border: none;
-  padding: 0;
-  font-size: inherit;
-}
+/* inline code, pre и .astro-code стилизуются в code.css — не дублируем здесь */
 
 .prose table {
   width: 100%;

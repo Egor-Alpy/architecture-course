@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
-  MouseSensor,
-  TouchSensor,
+  PointerSensor,
+  KeyboardSensor,
   useDraggable,
   useDroppable,
   useSensor,
@@ -54,8 +54,10 @@ export default function LayerClassifier({ id = 'default' }: Props) {
   const [hydrated, setHydrated] = useState(false);
 
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+    useSensor(KeyboardSensor),
   );
 
   useEffect(() => {
@@ -107,10 +109,10 @@ export default function LayerClassifier({ id = 'default' }: Props) {
 
   const handleDragEnd = (e: DragEndEvent) => {
     setActiveId(null);
-    setChecked(false);
     const overId = e.over?.id as string | undefined;
     const cardId = e.active.id as string;
     if (!overId) return;
+    setChecked(false);
     setPlacement((prev) => ({ ...prev, [cardId]: overId as Layer | 'pool' }));
   };
 
@@ -128,8 +130,8 @@ export default function LayerClassifier({ id = 'default' }: Props) {
           <p className={styles.eyebrow}>Практика</p>
           <h3 className={styles.title}>Разложите код по слоям</h3>
           <p className={styles.lead}>
-            Перетащите каждую карточку в один из четырёх слоёв. Проверьте себя, когда
-            расставите все.
+            Захватите карточку и перетащите в один из четырёх слоёв. Затем нажмите
+            «Проверить».
           </p>
         </div>
         <div className={styles.stats}>
@@ -144,7 +146,7 @@ export default function LayerClassifier({ id = 'default' }: Props) {
 
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
         <div className={styles.grid}>
-          <PoolZone cards={cardsByLocation.pool} checked={checked} />
+          <PoolZone cards={cardsByLocation.pool} checked={checked} activeId={activeId} />
           <div className={styles.bins}>
             {LAYERS.map((layer) => (
               <BinZone
@@ -152,13 +154,14 @@ export default function LayerClassifier({ id = 'default' }: Props) {
                 layer={layer}
                 cards={cardsByLocation[layer.id]}
                 checked={checked}
+                activeId={activeId}
               />
             ))}
           </div>
         </div>
 
-        <DragOverlay>
-          {activeCard && <CardView card={activeCard} floating checked={false} />}
+        <DragOverlay dropAnimation={null}>
+          {activeCard ? <CardFloating card={activeCard} /> : null}
         </DragOverlay>
       </DndContext>
 
@@ -187,7 +190,15 @@ export default function LayerClassifier({ id = 'default' }: Props) {
   );
 }
 
-function PoolZone({ cards, checked }: { cards: Card[]; checked: boolean }) {
+function PoolZone({
+  cards,
+  checked,
+  activeId,
+}: {
+  cards: Card[];
+  checked: boolean;
+  activeId: string | null;
+}) {
   const { setNodeRef, isOver } = useDroppable({ id: 'pool' });
   return (
     <div
@@ -204,7 +215,15 @@ function PoolZone({ cards, checked }: { cards: Card[]; checked: boolean }) {
         {cards.length === 0 ? (
           <p className={styles.emptyHint}>Все карточки размещены</p>
         ) : (
-          cards.map((c) => <DraggableCard key={c.id} card={c} checked={checked} placed={false} />)
+          cards.map((c) => (
+            <DraggableCard
+              key={c.id}
+              card={c}
+              checked={checked}
+              placed={false}
+              isBeingDragged={activeId === c.id}
+            />
+          ))
         )}
       </div>
     </div>
@@ -215,10 +234,12 @@ function BinZone({
   layer,
   cards,
   checked,
+  activeId,
 }: {
   layer: LayerInfo;
   cards: Card[];
   checked: boolean;
+  activeId: string | null;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: layer.id });
   return (
@@ -238,7 +259,14 @@ function BinZone({
           <p className={styles.emptyHint}>Пусто. Перетащите сюда.</p>
         ) : (
           cards.map((c) => (
-            <DraggableCard key={c.id} card={c} checked={checked} placed layer={layer.id} />
+            <DraggableCard
+              key={c.id}
+              card={c}
+              checked={checked}
+              placed
+              layer={layer.id}
+              isBeingDragged={activeId === c.id}
+            />
           ))
         )}
       </div>
@@ -251,25 +279,32 @@ function DraggableCard({
   checked,
   placed,
   layer,
+  isBeingDragged,
 }: {
   card: Card;
   checked: boolean;
   placed: boolean;
   layer?: Layer;
+  isBeingDragged: boolean;
 }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: card.id });
+  const { attributes, listeners, setNodeRef } = useDraggable({ id: card.id });
   const isCorrect = checked && placed && layer === card.correct;
   const isWrong = checked && placed && layer !== card.correct;
+
   return (
     <div
       ref={setNodeRef}
       {...listeners}
       {...attributes}
-      className={`${styles.card} ${isDragging ? styles.cardDragging : ''} ${
+      className={`${styles.card} ${isBeingDragged ? styles.cardDragging : ''} ${
         isCorrect ? styles.cardOk : ''
       } ${isWrong ? styles.cardBad : ''}`}
     >
-      <CardView card={card} />
+      <div className={styles.cardBody}>
+        <pre className={styles.code}>
+          <code>{card.code}</code>
+        </pre>
+      </div>
       {checked && placed && (
         <div className={styles.cardVerdict}>
           {isCorrect ? (
@@ -289,19 +324,14 @@ function DraggableCard({
   );
 }
 
-function CardView({
-  card,
-  floating = false,
-}: {
-  card: Card;
-  floating?: boolean;
-  checked?: boolean;
-}) {
+function CardFloating({ card }: { card: Card }) {
   return (
-    <div className={`${styles.cardBody} ${floating ? styles.cardFloating : ''}`}>
-      <pre className={styles.code}>
-        <code>{card.code}</code>
-      </pre>
+    <div className={`${styles.card} ${styles.cardFloating}`}>
+      <div className={styles.cardBody}>
+        <pre className={styles.code}>
+          <code>{card.code}</code>
+        </pre>
+      </div>
     </div>
   );
 }

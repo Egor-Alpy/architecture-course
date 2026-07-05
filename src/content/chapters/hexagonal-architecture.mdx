@@ -2,29 +2,440 @@
 title: 'Hexagonal (Ports & Adapters)'
 order: 4
 level: 2
-status: draft
-description: 'Cockburn (2005) и оригинальная формулировка. Primary/secondary ports, adapters, изоляция core.'
+status: published
+description: 'Cockburn (2005): изоляция core от technology через Ports (интерфейсы) и Adapters (реализации). Primary/secondary ports. Идиоматичная реализация на Python Protocol.'
 tldr:
-  - 'Hexagonal — до Clean, до Onion. Оригинальная формулировка «изолировать бизнес от technology».'
-  - 'Primary port — то, что использует core (входы). Secondary port — то, что core использует (выходы).'
-  - 'Гексагон в названии условен. Значение имеет только чёткое разделение между core и adapters.'
-  - 'Хорошо работает с DDD tactical: bounded context ~ hexagon.'
+  - 'Hexagonal — исторически первая формулировка «изолируйте core от инфраструктуры». До Clean, до Onion.'
+  - 'Primary port — вход в core (HTTP handler, message subscriber). Secondary port — то, что core вызывает (repository, gateway).'
+  - 'Гексагон в названии условен. Значение — только чёткая граница между core и adapters.'
+  - 'Идиома в Python — Port через Protocol (PEP 544). Реализация не декларирует зависимость от порта.'
 sources:
   - cockburn-hexagonal
   - graca-explicit-architecture
   - vernon-implementing-ddd
+  - percival-cosmic-python
 tags: [hexagonal, ports-adapters, cockburn]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
+import LayerClassifier from '../../components/interactive/LayerClassifier/index.tsx';
 
-Готова к волне 2.
+## История и мотивация
 
-Темы:
+<Quote author="Alistair Cockburn" source="Hexagonal Architecture" year={2005}>
+Allow an application to equally be driven by users, programs, automated test or batch scripts, and to be developed and tested in isolation from its eventual run-time devices and databases.
+</Quote>
 
-- Оригинальная статья Cockburn 2005 и её мотивация.
-- Primary (driving) vs secondary (driven) ports — разница часто теряется.
-- Адаптер как «переводчик» между внешним миром и Port.
-- Практика: Port как Python `Protocol`, adapter — конкретная реализация.
-- Как выглядит папочная структура Hexagonal-сервиса.
-- Часто задаваемые вопросы: где живёт domain? как строить composition root? где DTO?
+Cockburn писал это в ответ на конкретную боль: приложения намертво прибиты к UI-фреймворку и БД. Тесты бизнес-логики требуют поднять браузер и БД. Переезд с Oracle на PostgreSQL — переписывание половины сервисов.
+
+Решение: **бизнес-логика ничего не знает о технологиях**. Общение — только через контрактные интерфейсы (**Ports**), реализуемые снаружи (**Adapters**).
+
+Гексагон в названии — просто фигура для рисования. Могло быть кругом, восьмиугольником, квадратом. Cockburn выбрал гексагон, потому что он даёт «естественные» стороны для разных типов адаптеров (UI, DB, тесты, ...).
+
+## Ports & Adapters
+
+<Definition term="Port" en="порт" source="Cockburn, 2005">
+Абстрактный интерфейс, через который core общается с внешним миром. Определяется потребителем (core), реализуется провайдером (адаптером).
+</Definition>
+
+<Definition term="Adapter" en="адаптер">
+Конкретная реализация порта. Живёт снаружи core. Знает про конкретную технологию: HTTP, SQL, брокеры.
+</Definition>
+
+Два вида портов:
+
+- **Primary (driving) port** — способ *войти* в приложение. HTTP-контроллер, CLI-команда, message subscriber. Клиент вызывает port, port вызывает use case.
+- **Secondary (driven) port** — способ, которым приложение *обращается наружу*. Repository, external API, publisher.
+
+<Callout kind="insight" title="Практический маркер">
+Primary — «внешний мир зовёт нас». Secondary — «мы зовём внешний мир». Первые управляют потоком; вторые обслуживают потребности core.
+</Callout>
+
+## Идиома Python: Port через Protocol
+
+Python 3.8+ (PEP 544) поддерживает structural subtyping через `typing.Protocol`. Это идеальный инструмент для Port'ов.
+
+```python title="app/application/ports/order_repository.py"
+from typing import Protocol
+from app.domain.order import Order, OrderId
+
+class OrderRepositoryPort(Protocol):
+    async def find_by_id(self, order_id: OrderId) -> Order | None: ...
+    async def save(self, order: Order) -> None: ...
+```
+
+Ключевое: **реализация не наследуется**.
+
+```python title="app/infrastructure/db/postgres_order_repository.py"
+class PostgresOrderRepository:                          # [!code highlight]
+    """Не пишем: PostgresOrderRepository(OrderRepositoryPort)."""
+
+    def __init__(self, session: AsyncSession):
+        self._session = session
+
+    async def find_by_id(self, order_id: OrderId) -> Order | None:
+        ...
+
+    async def save(self, order: Order) -> None:
+        ...
+```
+
+`PostgresOrderRepository` **не декларирует** зависимость от `OrderRepositoryPort` — но удовлетворяет его структурно. Это идеальная инверсия зависимостей: реализация не знает об интерфейсе, интерфейс не знает о реализации.
+
+Sanity-check: type-checker (mypy, pyright) проверит совместимость на этапе связывания в composition root.
+
+<Aside title="ABC vs Protocol">
+Можно использовать `abc.ABC` — реализация тогда наследуется, `class PostgresOrderRepository(OrderRepositoryPort):`. Работает, но:
+
+- ABC заставляет реализацию декларировать зависимость от порта.
+- Инверсия «размыта»: если что-то импортирует ABC, значит порт всё-таки на пути import-графа реализации.
+- Nominal typing вместо structural — более жёсткое.
+
+Protocol — чище. ABC — приемлемо, если хочется runtime-проверок через `isinstance` (Protocol это тоже умеет через `@runtime_checkable`, но с оговорками).
+</Aside>
+
+## Papkovaya структура
+
+Типичная структура Hexagonal-сервиса на Python:
+
+```
+app/
+├── domain/              # entities, VOs, aggregates, domain services
+│   ├── order.py
+│   └── money.py
+├── application/         # use cases + Ports
+│   ├── ports/
+│   │   ├── order_repository.py
+│   │   ├── payment_gateway.py
+│   │   └── event_publisher.py
+│   └── use_cases/
+│       ├── place_order.py
+│       └── cancel_order.py
+├── infrastructure/      # secondary adapters
+│   ├── db/
+│   ├── payment/
+│   └── messaging/
+└── interface/           # primary adapters
+    ├── http/
+    │   ├── routes.py
+    │   └── schemas.py
+    └── amqp/
+        └── handlers.py
+```
+
+- **`domain/` + `application/`** = core (внутренность гексагона).
+- **`infrastructure/` + `interface/`** = адаптеры (за границей гексагона).
+
+Правило: **`domain/` и `application/` не импортируют `infrastructure/` и `interface/`**. Обратное — можно.
+
+## Пример: полный поток
+
+Разберём один сценарий сквозным путём: HTTP-запрос → use case → БД + событие.
+
+```python title="app/domain/order.py"
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import NewType
+
+OrderId = NewType('OrderId', int)
+
+@dataclass
+class Order:
+    id: OrderId
+    total: Decimal
+    status: str = 'pending'
+
+    def confirm(self) -> 'OrderConfirmed':
+        if self.status != 'pending':
+            raise ValueError(f'cannot confirm order in state {self.status}')
+        self.status = 'confirmed'
+        return OrderConfirmed(order_id=self.id)
+```
+
+```python title="app/application/ports/*.py"
+class OrderRepositoryPort(Protocol):
+    async def find_by_id(self, order_id: OrderId) -> Order | None: ...
+    async def save(self, order: Order) -> None: ...
+
+class EventPublisherPort(Protocol):
+    async def publish(self, event: DomainEvent) -> None: ...
+```
+
+```python title="app/application/use_cases/confirm_order.py"
+@dataclass(frozen=True)
+class ConfirmOrderCommand:
+    order_id: OrderId
+
+class ConfirmOrderUseCase:
+    def __init__(
+        self,
+        orders: OrderRepositoryPort,
+        events: EventPublisherPort,
+    ) -> None:
+        self._orders = orders
+        self._events = events
+
+    async def execute(self, cmd: ConfirmOrderCommand) -> None:
+        order = await self._orders.find_by_id(cmd.order_id)
+        if order is None:
+            raise OrderNotFound(cmd.order_id)
+        event = order.confirm()
+        await self._orders.save(order)
+        await self._events.publish(event)
+```
+
+Что видно:
+
+- Use case знает про `Port`ы, ничего про SQLAlchemy или RabbitMQ.
+- `Order.confirm()` — бизнес-инвариант живёт в domain, не в use case.
+- `ConfirmOrderCommand` — плоский DTO, никакой связи с HTTP или AMQP.
+
+Primary adapter:
+
+```python title="app/interface/http/orders.py"
+from fastapi import APIRouter
+from dishka.integrations.fastapi import FromDishka
+
+router = APIRouter(prefix='/orders')
+
+@router.post('/{order_id}/confirm')
+async def confirm(
+    order_id: int,
+    use_case: FromDishka[ConfirmOrderUseCase],
+) -> dict:
+    await use_case.execute(ConfirmOrderCommand(order_id=OrderId(order_id)))
+    return {'status': 'ok'}
+```
+
+Secondary adapter:
+
+```python title="app/infrastructure/db/postgres_order_repository.py"
+class PostgresOrderRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_by_id(self, order_id: OrderId) -> Order | None:
+        row = await self._session.get(OrderRow, order_id)
+        return _to_domain(row) if row else None
+
+    async def save(self, order: Order) -> None:
+        row = _to_orm(order)
+        await self._session.merge(row)
+```
+
+Composition root связывает всё вместе. Порт-к-адаптеру — one-to-one, но use case видит только Port.
+
+## Тестируемость
+
+Главная выгода Hexagonal — прозрачные тесты бизнес-логики без внешнего мира.
+
+```python title="tests/test_confirm_order.py"
+class InMemoryOrderRepository:                          # [!code highlight]
+    def __init__(self, seed: dict[OrderId, Order] = None):
+        self._store = seed or {}
+
+    async def find_by_id(self, order_id):
+        return self._store.get(order_id)
+
+    async def save(self, order):
+        self._store[order.id] = order
+
+class CapturingPublisher:
+    def __init__(self):
+        self.events = []
+    async def publish(self, event):
+        self.events.append(event)
+
+async def test_confirm_order_success():
+    repo = InMemoryOrderRepository({OrderId(1): Order(id=OrderId(1), total=Decimal('100'))})
+    publisher = CapturingPublisher()
+    use_case = ConfirmOrderUseCase(orders=repo, events=publisher)
+
+    await use_case.execute(ConfirmOrderCommand(order_id=OrderId(1)))
+
+    assert repo._store[OrderId(1)].status == 'confirmed'
+    assert len(publisher.events) == 1
+```
+
+Никакой SQLAlchemy, никакого RabbitMQ. Ноль моков (структурно — Protocol удовлетворяется автоматически). Тест — быстрый, детерминированный, читаемый.
+
+## Как не надо
+
+### 1. Port ради Port'а
+
+```python bad title="app/application/ports/order_repository.py"
+class OrderRepositoryPort(Protocol):
+    async def get(self, order_id: int) -> dict: ...        # [!code highlight]
+    async def save(self, data: dict) -> None: ...          # [!code highlight]
+```
+
+Порт возвращает `dict`. Домена нет. Port — просто «обёртка над словарём». Инверсия зависимостей — фикция, потому что и core, и adapter общаются через один и тот же неструктурированный тип.
+
+Правильно: port возвращает `Order` (aggregate), а не `dict`. Иначе инверсия не защищает от изменений формата.
+
+### 2. Adapter знает про Application
+
+```python bad title="app/infrastructure/db/postgres_order_repository.py"
+from app.application.use_cases.place_order import PlaceOrderUseCase   # [!code highlight]
+
+class PostgresOrderRepository:
+    async def save(self, order):
+        # ... сохранить
+        await PlaceOrderUseCase(...).notify(order)                    # [!code highlight]
+```
+
+Adapter вызывает use case. Стрелка зависимости перевёрнута дважды: adapter знает про core, а не наоборот. Гексагон разрушен.
+
+Правильно: если после сохранения нужно что-то сделать — либо это делает use case, либо это порт `EventPublisherPort`, реализуемый другим adapter'ом.
+
+### 3. Один жирный порт на все операции
+
+```python bad
+class DatabasePort(Protocol):
+    async def get_order(self, id): ...
+    async def save_order(self, order): ...
+    async def get_customer(self, id): ...
+    async def save_customer(self, customer): ...
+    async def get_invoice(self, id): ...
+    ...
+```
+
+15 методов на разные сущности. Первое нарушение ISP (Interface Segregation): use case, работающий только с Order, вынужден принимать порт с методами про Customer и Invoice.
+
+Правильно: один порт на один aggregate. `OrderRepositoryPort`, `CustomerRepositoryPort`, `InvoiceRepositoryPort`.
+
+### 4. Domain в domain, ORM тоже в domain
+
+```python bad title="app/domain/order.py"
+from sqlalchemy.orm import Mapped, mapped_column                   # [!code highlight]
+from app.infrastructure.db.base import Base
+
+class Order(Base):                                                 # [!code highlight]
+    __tablename__ = 'orders'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ...
+```
+
+Domain-класс наследуется от `Base` из infrastructure. Core теперь зависит от SQLAlchemy — весь смысл Hexagonal утерян. См. главу [Clean Architecture](/chapters/clean-architecture/) — там разбор с рефакторингом.
+
+## Практика: разложите по слоям
+
+<LayerClassifier client:visible id="hexagonal-classifier" />
+
+## Trade-offs
+
+| Ситуация | Hexagonal ок | Layered / что-то проще |
+|--|--|--|
+| Сервис с нетривиальным доменом | ✓ | |
+| Хотим быстрые unit-тесты бизнес-логики | ✓ | |
+| Несколько транспортов (HTTP + AMQP) | ✓ | |
+| Планируется смена БД / внешних сервисов | ✓ | |
+| CRUD на 2 таблицы, команда из 1 человека | | ✓ |
+| Прототип на неделю | | ✓ |
+| Скрипт-обработчик разового запуска | | ✓ |
+
+Один нетривиальный контр-аргумент: **если core — тривиальный CRUD**, то Hexagonal вам даст «пустой гексагон» — вся сложность окажется в адаптерах, а внутри — просто перекладывание из формы в БД. В этом случае Layered честнее.
+
+## В твоём же коде
+
+Разбор из анонимизированного микросервиса — практически хрестоматийная Hexagonal:
+
+```
+app/
+├── application/
+│   ├── ports/
+│   │   ├── normalizer.py           # NormalizerPort
+│   │   ├── repository.py           # ItemRepositoryPort
+│   │   └── event_publisher.py      # EventPublisherPort
+│   └── use_cases/
+│       └── standardize.py          # OrderStandardizeUseCase
+├── infrastructure/
+│   ├── marketplace_adapter.py      # реализует NormalizerPort через httpx
+│   ├── db/repository.py            # реализует ItemRepositoryPort
+│   └── rabbitmq/publisher.py       # реализует EventPublisherPort
+└── interface/
+    └── rabbitmq/handlers.py        # primary adapter
+```
+
+Что тут хорошо:
+- Все port'ы через `Protocol`.
+- Реализации не декларируют зависимость от port'ов — чистая инверсия.
+- Composition root на Dishka явно связывает `Port → Adapter`.
+
+Что можно улучшить:
+- `domain/` пустой (нет aggregates). Это приемлемо для сервиса-оркестратора, но при усложнении логика начнёт скапливаться в use case.
+- `_adapt_for_consumer` в use case — утечка контракта consumer'а в бизнес-слой. Должен быть отдельный `OutgoingMessageMapper` в infrastructure. Разбор — на странице [Case study](/case-study/).
+
+## Дальнейшее чтение
+
+- **Alistair Cockburn.** [*Hexagonal Architecture.*](https://alistair.cockburn.us/hexagonal-architecture/) 2005. Оригинал.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Chapter 4. Hexagonal как основа архитектуры DDD-сервиса.
+- **Herberto Graça.** [*Ports & Adapters Architecture.*](https://herbertograca.com/2017/09/14/ports-adapters-architecture/) Разбор с картинками.
+- **Harry Percival, Bob Gregory.** [*Architecture Patterns with Python.*](https://www.cosmicpython.com/) Практическая Hexagonal + DDD на Python. Бесплатно.
+- **Tom Hombergs.** *Get Your Hands Dirty on Clean Architecture.* Тот же подход в Java.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'hexagonal-architecture',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Кто определяет Port — core или adapter?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Adapter — он же реализует', correct: false, explanation: 'Наоборот. Port определяется потребителем, adapter реализует.' },
+          { id: 'b', label: 'Core — он диктует контракт, adapter удовлетворяет', correct: true, explanation: 'Верно. Ключевая идея инверсии зависимостей.' },
+          { id: 'c', label: 'Тот, кто пишет первым', correct: false, explanation: 'Неверно.' },
+          { id: 'd', label: 'DI-контейнер', correct: false, explanation: 'DI связывает, но не определяет.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Primary port — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'То, что core вызывает наружу (repository, gateway)', correct: false, explanation: 'Это secondary port.' },
+          { id: 'b', label: 'То, через что внешний мир входит в core (HTTP handler, message subscriber)', correct: true, explanation: 'Верно. Primary = driving = вход.' },
+          { id: 'c', label: 'Порт, который определён первым в коде', correct: false, explanation: 'Порядок написания не при чём.' },
+          { id: 'd', label: 'Порт для основной БД', correct: false, explanation: 'Нет.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'В чём преимущество Port через Protocol (PEP 544) перед ABC?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Реализация не декларирует зависимость от порта — чистая инверсия', correct: true, explanation: 'Верно. Structural subtyping не требует наследования.' },
+          { id: 'b', label: 'Порт можно поместить в domain, adapter — не в domain', correct: true, explanation: 'Верно. import-граф остаётся чистым.' },
+          { id: 'c', label: 'Runtime быстрее', correct: false, explanation: 'Производительность близкая.' },
+          { id: 'd', label: 'Adapter не может «случайно» перестать удовлетворять контракту без ошибки на этапе wiring', correct: true, explanation: 'Верно. Type-checker поймает на этапе DI-конфигурации.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Какой признак нарушения Hexagonal?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Repository имплементирует несколько интерфейсов', correct: false, explanation: 'Не нарушение.' },
+          { id: 'b', label: 'Infrastructure импортирует что-то из application', correct: false, explanation: 'Наоборот, это нормально — infrastructure реализует application-ports.' },
+          { id: 'c', label: 'Application импортирует что-то из infrastructure', correct: true, explanation: 'Верно. Core не должен знать про adapters. Стрелка перевёрнута.' },
+          { id: 'd', label: 'Есть несколько primary port\'ов', correct: false, explanation: 'Не нарушение — их и должно быть много.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Когда Hexagonal избыточен?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Всегда — это overengineering', correct: false, explanation: 'Слишком радикально.' },
+          { id: 'b', label: 'Для сервиса без нетривиальной бизнес-логики — core окажется «пустым гексагоном»', correct: true, explanation: 'Верно. Если внутри — только перекладывание из формы в БД, порты не защищают ничего важного.' },
+          { id: 'c', label: 'Когда используется TypeScript вместо Python', correct: false, explanation: 'Язык не при чём.' },
+          { id: 'd', label: 'Никогда — Hexagonal всегда лучше Layered', correct: false, explanation: 'Догматичное утверждение. Всё зависит от контекста.' },
+        ],
+      },
+    ],
+  }}
+/>

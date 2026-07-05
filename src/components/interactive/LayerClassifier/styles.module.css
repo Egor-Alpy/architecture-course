@@ -174,16 +174,33 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  transition: all var(--duration-fast);
+  transition:
+    border-color var(--duration-fast),
+    background var(--duration-fast),
+    opacity var(--duration-fast);
   user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  position: relative;
+}
+
+.card:active {
+  cursor: grabbing;
 }
 
 .card:hover {
   border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+/* Pointer-события идут только на .card. .cardBody и .code не перехватывают их,
+   иначе @dnd-kit не получает pointerdown. */
+.cardBody {
+  pointer-events: none;
 }
 
 .cardDragging {
-  opacity: 0.4;
+  opacity: 0.25;
 }
 
 .cardOk {
@@ -198,12 +215,14 @@
 
 .cardBody {
   padding: var(--space-2);
+  pointer-events: none;
 }
 
 .cardFloating {
   cursor: grabbing;
-  box-shadow: var(--shadow-md);
-  transform: rotate(-1deg);
+  box-shadow: var(--shadow-lg);
+  border-color: var(--accent);
+  background: var(--bg-elevated);
 }
 
 .code {
@@ -230,6 +249,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  pointer-events: none;
 }
 
 .verdictOk {

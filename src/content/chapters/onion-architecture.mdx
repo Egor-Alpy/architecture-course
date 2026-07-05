@@ -2,27 +2,337 @@
 title: 'Onion Architecture'
 order: 5
 level: 2
-status: draft
-description: 'Palermo (2008): концентрические слои с domain в центре. Отличия от Hexagonal и Clean.'
+status: published
+description: 'Palermo (2008): концентрические слои с domain-model в центре. Отличия от Hexagonal и Clean. Как ложится на DDD tactical.'
 tldr:
   - 'Onion акцентирует domain-model как центр, всё остальное — периферия.'
-  - 'Хорошо ложится на DDD tactical: entities, VO, aggregates внутри, application services снаружи.'
-  - 'Формально отличается от Hexagonal, но на практике часто неразличима.'
-  - 'Ключевое правило одно — то же, что у Clean: зависимости внутрь.'
+  - 'Три слоя изнутри наружу: Domain Model → Domain Services → Application Services. Infrastructure — снаружи всего.'
+  - 'От Hexagonal отличается риторикой: Palermo пишет о слоях, Cockburn — о портах. Практика та же.'
+  - 'Хорошо ложится на DDD tactical: entities/VO/aggregates внутри, application services снаружи.'
 sources:
   - palermo-onion
   - graca-explicit-architecture
-tags: [onion, palermo]
+  - vernon-implementing-ddd
+tags: [onion, palermo, ddd]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 2.
+## Зачем ещё одна архитектура
 
-Темы:
+Onion появилась через 3 года после Hexagonal — в 2008. Palermo не отрицал Cockburn'а, а переформулировал похожие идеи в терминах слоёв. Ключевой мотив: показать, что **domain-model** — центр, а не «просто ещё один пакет».
 
-- Оригинальная серия постов Palermo (2008–2012).
-- Три слоя: Domain Model → Domain Services → Application Services.
-- Инфраструктура — самый внешний слой, знает про всех, все не знают про неё.
-- Разница с Hexagonal — в том, как объясняется структура (слои vs. ports).
-- Как выглядит в Python-проекте.
+<Quote author="Jeffrey Palermo" source="The Onion Architecture, Part 1" year={2008}>
+The most important rule: all coupling is toward the center. This means that we can layer up on the outside and easily have multiple applications talk to the same core.
+</Quote>
+
+Это то же самое правило зависимостей, что у Clean, но сказанное на 4 года раньше.
+
+## Три круга Palermo
+
+<Steps>
+<>
+**Domain Model** — самое ядро. Entities, Value Objects, Aggregates. Ничего не знает, ни от кого не зависит.
+</>
+<>
+**Domain Services** — вокруг ядра. Логика, которая пересекает несколько aggregate. Знает про Domain Model.
+</>
+<>
+**Application Services** — оркестрация сценариев. Use case, Application Service, Interactor — это здесь. Знает про Domain Services и Model.
+</>
+<>
+**Infrastructure** — снаружи всего. UI, БД, брокеры, кэш. Знает про всех, все не знают про неё.
+</>
+</Steps>
+
+Правило одно: **зависимости к центру**. Каждый круг знает всё, что внутри него; ничего — снаружи.
+
+## Отличия от Hexagonal
+
+На практике мало. Разница риторическая, но она влияет на организацию папок и мышление команды.
+
+| Аспект | Hexagonal | Onion |
+|--|--|--|
+| Ключевое слово | Port / Adapter | Слой |
+| Центр (как формулируется) | Application core | Domain Model |
+| Форма мышления | «Что снаружи, что внутри» | «Где живёт правило» |
+| Явное для DDD | Косвенно | Прямо (entities в центре) |
+| Число «слоёв» | 2 (core + adapters) | 4 (Domain / DomainSvc / AppSvc / Infra) |
+
+Одна и та же система, спроектированная по Hexagonal и по Onion, будет практически идентичной. Разница — только в том, как её описывают в документации.
+
+<Callout kind="insight">
+Если команда путается в терминах Port/Adapter — рисуйте Onion. Если команда мыслит через контракты (Port) — рисуйте Hexagonal. Обе картинки говорят об одном.
+</Callout>
+
+## Где Domain Services
+
+Onion явно выделяет **Domain Services** как отдельный слой. У Cockburn их нет — всё, что не UI/DB, попадает в core. У Palermo есть чёткая позиция:
+
+<Definition term="Domain Service" en="доменный сервис" source="Evans, DDD, 2003">
+Логика, которая семантически принадлежит домену, но не помещается ни в одну entity — потому что пересекает границы aggregate.
+</Definition>
+
+Пример: **правило кросс-агрегатной оплаты**.
+
+```python title="app/domain/services/pricing_policy.py"
+class PricingPolicy:
+    """Рассчитывает финальную цену с учётом скидок клиента и региональных налогов."""
+
+    def calculate_final(
+        self,
+        order: Order,
+        customer: Customer,
+        region: Region,
+    ) -> Money:
+        base = order.subtotal
+        discount = customer.discount_for(base)
+        taxed = region.apply_taxes(base - discount)
+        return taxed
+```
+
+Живёт в domain-слое. Не имеет состояния (stateless). Принимает aggregate'ы, возвращает `Money`. Знает про `Order`, `Customer`, `Region` — но не про repository, БД или HTTP.
+
+<Aside title="Domain Service vs Application Service — как отличить">
+- **Domain Service** отвечает на вопрос «Как?» — как считается, как складывается, как проверяется. Оперирует доменными понятиями.
+- **Application Service** отвечает на вопрос «Что?» — что делает use case: загрузить, применить, сохранить, опубликовать. Оперирует use case'ами.
+
+Тест: если сервис вызывает `repository.save(...)` — это Application. Если только оперирует aggregate'ами — Domain.
+</Aside>
+
+## Пример: Onion-структура
+
+```
+app/
+├── domain/                    # Круг 1 — Domain Model
+│   ├── model/
+│   │   ├── order.py
+│   │   ├── customer.py
+│   │   ├── money.py
+│   │   └── events.py
+│   ├── services/              # Круг 2 — Domain Services
+│   │   ├── pricing_policy.py
+│   │   └── inventory_reservation.py
+│   └── ports/                 # Определения интерфейсов, реализуемых Infra
+│       ├── order_repository.py
+│       └── event_publisher.py
+├── application/               # Круг 3 — Application Services
+│   ├── commands/
+│   │   ├── place_order.py
+│   │   └── cancel_order.py
+│   └── queries/
+│       └── list_orders_for_customer.py
+└── infrastructure/            # Внешний круг
+    ├── http/
+    ├── db/
+    ├── amqp/
+    └── di/
+```
+
+Ключевые правила:
+
+- `domain/` не импортирует `application/` и `infrastructure/`.
+- `application/` импортирует `domain/`, но не `infrastructure/`.
+- `infrastructure/` импортирует всё.
+
+<Aside title="Где живут Ports">
+У Palermo Ports (интерфейсы репозиториев) — в domain-слое. Аргумент: контракт репозитория — часть контракта домена.
+
+Cockburn кладёт Ports рядом с use case (в application-слое). Аргумент: use case диктует, что ему нужно от инфраструктуры.
+
+Оба варианта работают. Практически: если ваш port сильно доменный (`InventoryReservationPort`) — в `domain/`. Если инфраструктурный (`EmailSenderPort`) — в `application/`.
+</Aside>
+
+## Как правильно: application service
+
+```python title="app/application/commands/place_order.py"
+@dataclass(frozen=True)
+class PlaceOrderCommand:
+    customer_id: CustomerId
+    items: list[OrderItemInput]
+
+class PlaceOrderCommandHandler:
+    def __init__(
+        self,
+        orders: OrderRepositoryPort,
+        customers: CustomerRepositoryPort,
+        pricing: PricingPolicy,                         # [!code highlight]
+        events: EventPublisherPort,
+    ) -> None:
+        self._orders = orders
+        self._customers = customers
+        self._pricing = pricing
+        self._events = events
+
+    async def execute(self, cmd: PlaceOrderCommand) -> OrderId:
+        customer = await self._customers.find_by_id(cmd.customer_id)
+        if customer is None:
+            raise CustomerNotFound(cmd.customer_id)
+
+        order = Order.place(customer_id=cmd.customer_id, items=cmd.items)
+        final_price = self._pricing.calculate_final(order, customer, customer.region)
+        order.apply_final_price(final_price)
+
+        await self._orders.save(order)
+        await self._events.publish(order.pull_events())
+        return order.id
+```
+
+- Application Service **координирует**.
+- `Order.place(...)` — фабричный метод внутри aggregate.
+- `PricingPolicy` — доменный сервис. Инжектится как зависимость.
+- Порт репозитория — из `domain/` (по Palermo) или из `application/` (по Cockburn) — важно только, чтобы он был.
+
+## Как не надо
+
+### 1. Инвертированные слои
+
+```python bad title="app/domain/services/pricing_policy.py"
+from app.infrastructure.db.tax_repository import TaxRepository       # [!code highlight]
+
+class PricingPolicy:
+    def calculate_final(self, order, customer, region):
+        taxes = TaxRepository().get_for_region(region)                # [!code highlight]
+        ...
+```
+
+Domain Service импортирует repository напрямую из infrastructure. Onion разрушен: центр знает про периферию.
+
+Правильно: `TaxRepositoryPort` в domain (или application), infrastructure реализует. Или PricingPolicy принимает `taxes` как параметр — application-service загрузит их через repository и передаст.
+
+### 2. Application Service содержит бизнес-логику
+
+```python bad title="app/application/commands/place_order.py"
+class PlaceOrderCommandHandler:
+    async def execute(self, cmd):
+        # оркестрация
+        customer = await self._customers.find_by_id(cmd.customer_id)
+
+        # !! Бизнес-правило внутри app-service, а не в domain
+        if customer.status == 'blocked':                              # [!code highlight]
+            raise ValueError('cannot place order for blocked customer')
+
+        if sum(i.quantity for i in cmd.items) > 100:                  # [!code highlight]
+            raise ValueError('too many items')
+
+        order = Order(customer_id=cmd.customer_id, items=cmd.items)
+        await self._orders.save(order)
+```
+
+«Заблокированному нельзя», «больше 100 items — нельзя» — доменные инварианты. Место — в `Order.place()` или `Customer.can_place_order()`. Через полгода тот же инвариант появится ещё в `CancelOrderCommandHandler` — забудут.
+
+Правильно: `Order.place(customer)` внутри проверяет `customer.can_place_order()`. Бросает `DomainError`. Application Service только загружает и передаёт.
+
+### 3. Domain знает про Application
+
+```python bad title="app/domain/model/order.py"
+from app.application.commands.place_order import PlaceOrderCommand   # [!code highlight]
+
+class Order:
+    @classmethod
+    def from_command(cls, cmd: PlaceOrderCommand) -> 'Order':          # [!code highlight]
+        ...
+```
+
+Domain импортирует Application-класс (`Command`). Стрелка перевёрнута — центр знает про внешний круг.
+
+Правильно: конвертация `Command → Order` — задача Application Service, не domain.
+
+## Trade-offs
+
+| Ситуация | Onion / Hexagonal / Clean оправданы | Что-то проще |
+|--|--|--|
+| Сервис с богатым доменом (много aggregate) | ✓ | |
+| Хочется явное разделение Domain / Domain Services / Application | ✓ (Onion) | |
+| Команда мыслит через слои, не через ports | ✓ (Onion) | |
+| CRUD-сервис на 2 таблицы | | ✓ |
+| Скрипт-обработчик | | ✓ |
+
+По сути — те же trade-offs, что у Hexagonal. Разница только в стиле мышления.
+
+## В твоём же коде
+
+Анонимизированный микросервис из case study формально Hexagonal (порты через `Protocol`, отдельный слой ports/). Но легко переформулировать как Onion:
+
+- **Domain Model:** пуст (сервис-оркестратор).
+- **Domain Services:** нет.
+- **Application Services:** `OrderStandardizeUseCase`.
+- **Infrastructure:** `MarketplaceAdapter`, `PostgresItemRepository`, `RabbitEventPublisher`.
+
+Отсутствие domain layer — характеристика этого конкретного сервиса, а не Onion. Как только появятся собственные инварианты (например, «нельзя нормализовать больше N характеристик за раз» или «характеристика без единицы измерения не нормализуется»), они станут доменной моделью.
+
+## Дальнейшее чтение
+
+- **Jeffrey Palermo.** *The Onion Architecture, Parts 1–4.* Blog series, 2008–2012:
+  - [Part 1](https://jeffreypalermo.com/2008/07/the-onion-architecture-part-1/) — базовые принципы.
+  - [Part 2](https://jeffreypalermo.com/2008/07/the-onion-architecture-part-2/) — пример.
+  - [Part 3](https://jeffreypalermo.com/2008/08/the-onion-architecture-part-3/) — типичные вопросы.
+  - [Part 4](https://jeffreypalermo.com/2013/08/onion-architecture-part-4-after-four-years/) — 4 года спустя.
+- **Herberto Graça.** [*Explicit Architecture.*](https://herbertograca.com/2017/11/16/explicit-architecture-01-ddd-hexagonal-onion-clean-cqrs-how-i-put-it-all-together/) Синтез Onion с Hexagonal, Clean, CQRS.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Chapter 4. Onion как основа для DDD tactical.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'onion-architecture',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Ключевое правило Onion Architecture — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Слои общаются через события', correct: false, explanation: 'Не обязательно.' },
+          { id: 'b', label: 'Все зависимости направлены к центру', correct: true, explanation: 'Верно. Правило зависимостей — то же, что у Clean.' },
+          { id: 'c', label: 'Обязательно 4 слоя', correct: false, explanation: 'Число слоёв — деталь.' },
+          { id: 'd', label: 'Использовать только functional programming', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Domain Service отличается от Application Service тем, что...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Domain Service работает с БД, Application Service — нет', correct: false, explanation: 'Наоборот. Domain Service не касается персистентности.' },
+          { id: 'b', label: 'Domain Service содержит бизнес-логику, пересекающую границы aggregate; Application Service координирует сценарий и вызывает repository', correct: true, explanation: 'Верно. Domain — «как», Application — «что».' },
+          { id: 'c', label: 'Domain Service всегда синхронный', correct: false, explanation: 'Ортогонально.' },
+          { id: 'd', label: 'Application Service — это то же самое, что Domain Service', correct: false, explanation: 'Разные роли.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'В чём практическая разница между Hexagonal и Onion?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Только в риторике — терминах и картинках. Механически системы почти идентичны.', correct: true, explanation: 'Верно. Оба про инверсию зависимостей.' },
+          { id: 'b', label: 'Onion использует БД, Hexagonal — нет', correct: false, explanation: 'Оба используют.' },
+          { id: 'c', label: 'В Hexagonal нельзя иметь domain services', correct: false, explanation: 'Можно. Просто Cockburn их явно не выделяет.' },
+          { id: 'd', label: 'Onion — только для микросервисов', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Что означает «Onion разрушен»?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Стрелка зависимости идёт от внутреннего круга к внешнему', correct: true, explanation: 'Верно. Например, domain импортирует infrastructure.' },
+          { id: 'b', label: 'В application-слое больше 5 use case\'ов', correct: false, explanation: 'Количество не влияет.' },
+          { id: 'c', label: 'В domain-слое есть Value Objects', correct: false, explanation: 'Наоборот, они там и должны быть.' },
+          { id: 'd', label: 'Application-service вызывает repository', correct: false, explanation: 'Это нормально.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Где по Palermo лежат интерфейсы репозиториев (Ports)?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'В infrastructure — реализация им ближе', correct: false, explanation: 'Тогда infrastructure станет центром коупa.' },
+          { id: 'b', label: 'В domain-слое — контракт репозитория часть контракта домена', correct: true, explanation: 'Верно. Позиция Palermo. Cockburn кладёт в application — оба варианта совместимы с инверсией.' },
+          { id: 'c', label: 'В отдельном модуле shared/', correct: false, explanation: 'Не рекомендуется.' },
+          { id: 'd', label: 'В презентационном слое', correct: false, explanation: 'Категорически нет.' },
+        ],
+      },
+    ],
+  }}
+/>
