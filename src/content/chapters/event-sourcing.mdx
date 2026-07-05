@@ -2,30 +2,444 @@
 title: 'Event Sourcing'
 order: 21
 level: 6
-status: draft
-description: 'Хранить события, не state. Rebuild state on-demand. Версионирование событий, snapshots.'
+status: published
+description: 'Хранить события, не состояние. Rebuild aggregate on demand. Versioning событий, snapshots. Когда оправдан, когда — overkill.'
 tldr:
-  - 'Event Sourcing — состояние выводится из последовательности событий.'
-  - 'Плюсы: полная история, audit trail, time travel.'
+  - 'Event Sourcing — состояние выводится из последовательности событий, не хранится напрямую.'
+  - 'Плюсы: полная история, audit trail, time travel, replay для новых read models.'
   - 'Минусы: сложность, versioning событий, projections lag.'
-  - 'Не для каждого проекта. Хорошо для доменов с ценной историей (finance, insurance).'
+  - 'Оправдан для доменов с ценной историей (finance, insurance). Не для CRUD.'
 sources:
   - young-event-sourcing
-  - vernon-implementing-ddd
   - fowler-event-sourcing
-tags: [event-sourcing, cqrs, projections]
+  - vernon-implementing-ddd
+  - kleppmann-ddia
+tags: [event-sourcing, event-store, cqrs, projections, snapshots]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 6.
+## В чём радикальная идея
 
-Темы:
+В обычном CRUD-сервисе БД хранит **текущее состояние**:
 
-- ES: только события в append-only log.
-- Aggregate реконструируется из истории.
-- Projections: build read model из stream.
-- Snapshots для performance.
-- Event versioning: upcasters, event registry.
-- Когда ES оправдан, когда — overkill.
-- EventStoreDB, Kafka как event log.
+```sql
+orders
+| id | customer_id | total | status    | placed_at |
+| 42 | 7           | 5000  | confirmed | 12:34     |
+```
+
+Event Sourcing переворачивает это:
+
+```
+event_store
+| id | aggregate_id | event_type      | payload                              | occurred_at |
+| 1  | order:42     | OrderPlaced     | {customer_id:7, items:[...]}         | 12:00       |
+| 2  | order:42     | OrderConfirmed  | {}                                   | 12:10       |
+| 3  | order:42     | ShippingUpdated | {tracking:"XYZ"}                     | 14:20       |
+```
+
+**Состояние `Order` не хранится**. Оно **выводится** из истории событий: `Order = apply(OrderPlaced, OrderConfirmed, ShippingUpdated)`.
+
+<Definition term="Event Sourcing" en="источник — события">
+Персистентность через хранение всех изменений домена как последовательности иммутабельных событий. Текущее состояние — производное от истории.
+</Definition>
+
+## Что это даёт
+
+<Steps>
+<>
+**Полная история.** Никаких `updated_at` без указания «что именно изменилось». Каждое изменение — событие с причиной и данными.
+</>
+<>
+**Audit trail из коробки.** Ответ на вопросы «кто, когда, почему» — прямое чтение event log.
+</>
+<>
+**Time travel.** Что было в 15:00 вчера? — apply события до этой отметки → получим состояние.
+</>
+<>
+**Rebuild проекций.** Появилась новая аналитика — прочитали все события с начала, построили новую read model. Без миграций, без backfill.
+</>
+<>
+**Estimating counterfactuals.** «Что было бы, если бы клиент не отменил заказ?» — можно воспроизвести альтернативную историю.
+</>
+</Steps>
+
+## Что это стоит
+
+<Steps>
+<>
+**Сложность разработки.** Каждое изменение — событие. Каждое событие нужно версионировать. Aggregate реконструируется из истории.
+</>
+<>
+**Query — не через SQL.** «Найти заказы на 5000 ₽» — нельзя `SELECT * FROM orders WHERE total > 5000`. Нужны отдельные read models (проекции) — обычно через CQRS.
+</>
+<>
+**Migration событий = кошмар.** Изменили формат `OrderPlaced` v1 → v2. Что делать со старыми? Upcast, dual-read, миграция event log.
+</>
+<>
+**Eventual consistency между write и read.** Наследие CQRS.
+</>
+<>
+**Дебаг новичкам сложнее.** «Почему у клиента баланс 100, а не 200?» — надо читать историю событий, а не смотреть на строку в БД.
+</>
+</Steps>
+
+## Как правильно: базовая реализация
+
+### Aggregate
+
+```python title="app/domain/order.py"
+@dataclass
+class Order:
+    id: OrderId
+    customer_id: CustomerId | None = None
+    items: list[OrderItem] = field(default_factory=list)
+    status: OrderStatus = OrderStatus.INITIAL
+    version: int = 0
+    _pending_events: list[DomainEvent] = field(default_factory=list)
+
+    @classmethod
+    def place(cls, order_id, customer_id, items) -> 'Order':
+        order = cls(id=order_id)
+        order._apply(OrderPlaced(order_id, customer_id, items))
+        return order
+
+    def confirm(self) -> None:
+        if self.status is not OrderStatus.PLACED:
+            raise DomainError(f'cannot confirm order in state {self.status}')
+        self._apply(OrderConfirmed(self.id))
+
+    def _apply(self, event: DomainEvent) -> None:                     # [!code highlight]
+        """Мутирует состояние + сохраняет событие."""
+        self._mutate(event)
+        self._pending_events.append(event)
+        self.version += 1
+
+    def _mutate(self, event: DomainEvent) -> None:                    # [!code highlight]
+        """Функциональная логика: как event изменяет состояние."""
+        match event:
+            case OrderPlaced(order_id=oid, customer_id=cid, items=its):
+                self.id = oid
+                self.customer_id = cid
+                self.items = list(its)
+                self.status = OrderStatus.PLACED
+            case OrderConfirmed():
+                self.status = OrderStatus.CONFIRMED
+
+    @classmethod
+    def from_history(cls, events: list[DomainEvent]) -> 'Order':      # [!code highlight]
+        """Реконструкция из истории."""
+        order = cls(id=OrderId(0))  # placeholder
+        for event in events:
+            order._mutate(event)
+            order.version += 1
+        return order
+
+    def pull_events(self) -> list[DomainEvent]:
+        events, self._pending_events = self._pending_events, []
+        return events
+```
+
+Ключевые концепции:
+- **`_apply`** — вызывается при бизнес-операции: мутация + сохранение события.
+- **`_mutate`** — чистая логика применения события. Используется и при новых операциях, и при реконструкции.
+- **`from_history`** — восстанавливает aggregate из последовательности событий.
+
+### Event Store
+
+```python title="app/application/ports/event_store.py"
+class EventStorePort(Protocol):
+    async def load(self, aggregate_id: str) -> list[DomainEvent]: ...
+
+    async def append(
+        self,
+        aggregate_id: str,
+        events: list[DomainEvent],
+        expected_version: int,
+    ) -> None: ...
+```
+
+`expected_version` — **optimistic concurrency**. Пишем: «я думал, что версия была 5». Если сейчас в store уже 6 — конфликт, повторяем операцию.
+
+### Repository
+
+```python title="app/infrastructure/event_sourced_order_repository.py"
+class EventSourcedOrderRepository:
+    def __init__(self, store: EventStorePort) -> None:
+        self._store = store
+
+    async def find_by_id(self, order_id: OrderId) -> Order | None:
+        events = await self._store.load(f'order:{order_id}')
+        return Order.from_history(events) if events else None
+
+    async def save(self, order: Order) -> None:
+        events = order.pull_events()
+        if not events:
+            return
+        await self._store.append(
+            aggregate_id=f'order:{order.id}',
+            events=events,
+            expected_version=order.version - len(events),
+        )
+```
+
+Repository не хранит текущее состояние. Только читает события и сохраняет новые.
+
+## Snapshots
+
+Aggregate с историей в 10k событий реконструируется медленно. Ограничение snapshot'ами.
+
+<Definition term="Snapshot" en="снапшот">
+Периодическое сохранение полного состояния aggregate вместе с версией. Реконструкция: загрузить snapshot + применить события с этой версии.
+</Definition>
+
+```python
+async def find_by_id(self, order_id):
+    snapshot = await self._store.load_snapshot(f'order:{order_id}')
+    events = await self._store.load(
+        f'order:{order_id}',
+        from_version=snapshot.version if snapshot else 0,
+    )
+
+    order = Order.from_snapshot(snapshot) if snapshot else Order(id=order_id)
+    for event in events:
+        order._mutate(event)
+        order.version += 1
+    return order
+```
+
+Стратегии:
+- Каждые N событий.
+- При росте latency чтения выше порога.
+- По времени (раз в день).
+
+Snapshot — оптимизация, а не архитектура. Всё равно **события — единственный источник истины**.
+
+## Versioning событий
+
+Схема `OrderPlaced` v1 = `{order_id, customer_id, items}`. Через полгода нужно добавить `promo_code`. Что делать со старыми событиями?
+
+Три подхода:
+
+### 1. Upcasting
+
+При загрузке из store — конвертируем старые версии в новую в памяти.
+
+```python
+class OrderPlacedUpcaster:
+    def upcast(self, raw: dict) -> OrderPlaced:
+        if raw.get('_version', 1) == 1:
+            raw['promo_code'] = None  # default для v1
+        return OrderPlaced(**raw)
+```
+
+Плюс: event log не переписывается. Минус: код накапливает upcasters (v1 → v2 → v3 → v4).
+
+### 2. Weak schema
+
+События — dict'ы. Отсутствующие поля читаются с default.
+
+Плюс: гибко. Минус: type safety теряется.
+
+### 3. Migration event log
+
+Один раз пробегаемся по всем событиям, переписываем в новый формат.
+
+Плюс: чистый event log. Минус: миграция сложная, риск ошибок, не для больших объёмов.
+
+Vernon и Young рекомендуют **upcasting** — единственный подход, который работает для больших live-систем.
+
+## CQRS + Event Sourcing
+
+Event Sourcing даёт события. CQRS даёт разделение read/write. Часто вместе:
+
+```
+Command ──▶ Aggregate ──▶ Events ──▶ Event Store
+                             │
+                             ▼
+                        Projections
+                             │
+                             ▼
+                        Read Models ──▶ Queries
+```
+
+- Write: команда → aggregate реконструируется → бизнес-операция → новые события.
+- Events → event store.
+- Отдельные проекции слушают события и строят read models.
+- Queries работают с read models.
+
+Мощная связка. И сложная — не начинайте с неё без веских причин.
+
+## Как не надо
+
+### 1. Event Sourcing для CRUD
+
+```python bad
+# У нас 3 сущности, 5 endpoint'ов, простой домен
+class UserCreated(DomainEvent): ...
+class UserEmailUpdated(DomainEvent): ...
+class UserPhoneUpdated(DomainEvent): ...
+class UserDeleted(DomainEvent): ...
+```
+
+Для CRUD без бизнес-логики — event sourcing даёт complexity без выгоды. Обычный `updated_at` покроет audit нужды.
+
+### 2. События с состоянием, а не изменением
+
+```python bad
+class OrderState(DomainEvent):                              # !!
+    order_id: OrderId
+    customer_id: CustomerId
+    items: list
+    total: Decimal
+    status: str                                             # [!code highlight]
+```
+
+Каждый event — полный снимок текущего состояния. Это не event sourcing, это snapshot-oriented с overhead.
+
+Правильно: события описывают **что произошло**. `OrderPlaced`, `OrderConfirmed`, `PriceReduced` — с минимальными delta-полями.
+
+### 3. Read из event store
+
+```python bad
+async def find_orders_over_5k():
+    all_events = await event_store.load_all()               # !!  # [!code highlight]
+    orders = {}
+    for event in all_events:
+        # реконструируем каждый Order
+        ...
+    return [o for o in orders.values() if o.total > 5000]
+```
+
+Читать все события для запроса — dead-slow. Event store не для queries.
+
+Правильно: CQRS. Проекция строит read model `orders_summary`, query `SELECT * FROM orders_summary WHERE total > 5000`.
+
+### 4. Хранение снапшотов вместо событий
+
+```python bad
+async def save(order):
+    await event_store.replace(f'order:{order.id}', order.to_dict())    # !!  # [!code highlight]
+```
+
+Перезаписываем состояние — но это уже не event sourcing. Просто key-value store.
+
+### 5. Забыли про versioning с самого начала
+
+```python
+# v1 (год назад)
+class OrderPlaced:
+    order_id: str
+    customer_id: str
+
+# v2 (сейчас) — как читать старые?
+class OrderPlaced:
+    order_id: str
+    customer_id: str
+    tenant_id: str        # !! новое обязательное поле  # [!code highlight]
+```
+
+Старые события не парсятся, aggregate не восстанавливается.
+
+Правильно: **никогда** не удалять поля, все новые поля — optional с default. Upcasters для существенных изменений.
+
+## Trade-offs
+
+| Ситуация | Event Sourcing оправдан | Обычная персистентность |
+|--|--|--|
+| Ценная история изменений (finance, insurance, audit) | ✓ | |
+| Нужен time travel / rebuild проекций | ✓ | |
+| Домен с многими сложными состояниями | ✓ | |
+| CRUD с 5 полями | | ✓ |
+| Команда без опыта в ES | | ✓ |
+| Прототип / MVP | | ✓ |
+| Read-heavy без сложных инвариантов | | ✓ (обычный CRUD + CDC для audit) |
+
+**Правило большого пальца:** если бизнес *действительно* спрашивает «покажи мне историю изменений» / «когда именно это случилось» / «что было бы, если бы» — задумайтесь про Event Sourcing. Если нет — обычный CRUD с audit-таблицей достаточен.
+
+## В твоём же коде
+
+Event Sourcing для анонимизированного микросервиса — избыточен. Домен простой, история изменений не самоценна, aggregate практически нет.
+
+Если бы сервис вырос до Order Management с богатой историей (approve → hold → release → priceReview → ...), ES стал бы вариантом. Пока — обычный persistence достаточен.
+
+**Что стоит взять из ES без принятия его целиком:**
+- Domain events как объекты первого класса (уже частично есть).
+- Outbox для доставки — по сути маленький event log.
+- Идея «событие описывает что произошло» вместо «UPDATE this field».
+
+## Дальнейшее чтение
+
+- **Greg Young.** [*Event Sourcing.*](https://www.youtube.com/watch?v=8JKjvY4etTY) Доклад «8 lines of code». Ясное объяснение.
+- **Martin Fowler.** [*Event Sourcing.*](https://martinfowler.com/eaaDev/EventSourcing.html) 2005. Ранняя формулировка.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Chapter 8-A — Event Sourcing.
+- **Martin Kleppmann.** *Designing Data-Intensive Applications.* Chapter 11 — event logs, streams, replay.
+- **Greg Young.** *Versioning in an Event Sourced System.* Compact e-book на leanpub — как жить с versioning.
+- **[EventStoreDB.](https://www.eventstore.com/)** Специализированная БД для event sourcing.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'event-sourcing',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Event Sourcing — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Синоним pub/sub', correct: false, explanation: 'Нет.' },
+          { id: 'b', label: 'Хранение состояния через последовательность событий, реконструкция aggregate из них', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'Использование Kafka вместо БД', correct: false, explanation: 'Не про инструмент.' },
+          { id: 'd', label: 'Только применение с CQRS', correct: false, explanation: 'Часто вместе, но независимо.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Что даёт Event Sourcing?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Полная история изменений домена', correct: true, explanation: 'Верно.' },
+          { id: 'b', label: 'Возможность time travel: восстановить состояние на любой момент', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'Возможность перестроить read models с нуля', correct: true, explanation: 'Верно.' },
+          { id: 'd', label: 'Автоматически быстрые queries', correct: false, explanation: 'Наоборот, queries требуют CQRS.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Snapshot в Event Sourcing — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Замена event log', correct: false, explanation: 'Snapshot дополняет, а не заменяет.' },
+          { id: 'b', label: 'Оптимизация: периодическое сохранение состояния для быстрой реконструкции', correct: true, explanation: 'Верно. Загрузка snapshot + события с этой версии.' },
+          { id: 'c', label: 'Read model', correct: false, explanation: 'Разные концепции.' },
+          { id: 'd', label: 'Backup БД', correct: false, explanation: 'Не про backup.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Как правильно обращаться с versioning событий?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Изменять формат события в месте — старые перепишутся автоматом', correct: false, explanation: 'Ничего не перепишется автоматом.' },
+          { id: 'b', label: 'Upcasting: конвертируем старые версии в новую в памяти при загрузке', correct: true, explanation: 'Верно. Работающий подход для live-систем.' },
+          { id: 'c', label: 'Никогда не менять формат событий', correct: false, explanation: 'Слишком строго — реальность требует эволюции.' },
+          { id: 'd', label: 'Переписывать event log при каждом деплое', correct: false, explanation: 'Опасно и дорого.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Когда Event Sourcing НЕ стоит применять?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Простой CRUD без ценной истории', correct: true, explanation: 'Верно. Overengineering.' },
+          { id: 'b', label: 'Команда без опыта в ES', correct: true, explanation: 'Верно. Кривая обучения крутая.' },
+          { id: 'c', label: 'Finance / insurance с ценной историей операций', correct: false, explanation: 'Как раз хороший кейс для ES.' },
+          { id: 'd', label: 'MVP / прототип', correct: true, explanation: 'Верно. Сложность не окупится.' },
+        ],
+      },
+    ],
+  }}
+/>
