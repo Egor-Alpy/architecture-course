@@ -2,29 +2,396 @@
 title: 'Ubiquitous Language и Bounded Context'
 order: 8
 level: 3
-status: draft
-description: 'Стратегический DDD: единый язык внутри контекста, границы между контекстами. Anti-Corruption Layer.'
+status: published
+description: 'Единый язык команды и кода внутри контекста. Разные контексты — разный смысл терминов. Anti-Corruption Layer как защита границ.'
 tldr:
-  - 'Ubiquitous Language — единый язык команды и кода внутри одного bounded context.'
-  - 'Разные контексты — разный смысл одного слова. "Order" в billing и в shipping — разные сущности.'
-  - 'Bounded Context — важнее «модуля». Это семантическая граница, а не только пакетная.'
-  - 'Anti-Corruption Layer защищает контекст от внешних моделей.'
+  - 'Ubiquitous Language — общий словарь бизнеса и разработки. Если в коде user_id, а бизнес говорит "клиент" — уже разрыв.'
+  - 'Слово имеет смысл только в контексте. Order в billing — счёт; Order в shipping — отправление. Разные модели.'
+  - 'Bounded Context — не «модуль» и не «микросервис». Это семантическая граница, где термины консистентны.'
+  - 'Anti-Corruption Layer защищает вашу модель от навязанной чужой. Дороже интеграции, дешевле хаоса.'
 sources:
   - evans-ddd
   - vernon-implementing-ddd
   - vernon-ddd-distilled
-tags: [ddd, strategic, bounded-context, acl]
+  - graca-explicit-architecture
+tags: [ddd, strategic, bounded-context, ubiquitous-language, acl]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 3.
+## Зачем эта глава
 
-Темы:
+DDD часто ассоциируют с *tactical patterns* — Entity, Value Object, Aggregate. Это упрощение. Evans начинал с другого: **язык**. Без Ubiquitous Language tactical patterns — просто способ раскладки классов, а не модель домена. Стратегический DDD (Strategic Design) отвечает на самые дорогие вопросы: *где вообще проходят границы системы*.
 
-- Что такое Ubiquitous Language и зачем он бизнесу.
-- Как формируется словарь внутри команды.
-- Bounded Context — границы смысла.
-- Context Map: shared kernel, customer-supplier, conformist, ACL, separate ways.
-- Anti-Corruption Layer как способ изоляции.
-- Практика: как ловить утечки языка в коде.
+Ошибка на этом уровне — сотни человеко-часов рефакторинга. Ошибка на уровне tactical — переписать один класс.
+
+## Ubiquitous Language
+
+<Definition term="Ubiquitous Language" en="повсеместный язык" source="Evans, DDD, 2003">
+Общий язык, на котором говорят разработчики, доменные эксперты и код. Один термин — один смысл внутри одного контекста.
+</Definition>
+
+Принципы:
+
+<Steps>
+<>
+**Термины бизнеса появляются в коде без перевода.** Бизнес говорит «активная позиция тендера» — в коде `ActiveTenderPosition`, а не `PositionInProgress` или `CurrentItem`.
+</>
+<>
+**Термины кода появляются в разговорах.** Если инженер на планёрке говорит «мы обновляем `normalized_data`», а бизнес не понимает — это разрыв.
+</>
+<>
+**Язык уточняется совместно.** Разработчик может спросить «а точно ли „заявка" и „предложение" — разные вещи?» — и это часть работы над моделью.
+</>
+<>
+**Изменение языка = изменение модели.** Появилось новое понятие в разговоре — оно должно попасть в код. Забыть — значит накопить долг.
+</>
+</Steps>
+
+<Quote author="Eric Evans" source="Domain-Driven Design" year={2003}>
+A domain expert's use of it should be crisp; a developer's use of it should be accurate. When flaws in the language emerge, refactor the model — and the code.
+</Quote>
+
+## Признаки нарушения языка
+
+**Признак 1 — «переводчик» между бизнесом и кодом.** Аналитик пишет ТЗ: «клиент подтверждает заказ». Разработчик пишет `user_service.confirm_order(user_id, order_id)`. `user_id` вместо `customer_id`, `order` вместо `сделка` (если бизнес говорит именно так). Каждый раз, читая ТЗ, разработчик переводит.
+
+**Признак 2 — синонимы.** В базе `users`, в коде `Account`, в UI «профиль», в поддержке «клиент». Четыре имени для одной сущности. Через год никто не помнит, где какое имя.
+
+**Признак 3 — общие термины.** `process()`, `handle()`, `manage()`, `execute()`. Не языковые термины, а маскировка неточности. `Order.process()` — что делает? Confirm? Cancel? Ship?
+
+**Признак 4 — технические термины в бизнес-логике.** `Order.sync_to_db()`, `User.serialize_for_api()`. Технические детали протекают в domain.
+
+## Bounded Context
+
+<Definition term="Bounded Context" en="ограниченный контекст" source="Evans, DDD, 2003">
+Явная граница, внутри которой модель домена консистентна, а Ubiquitous Language имеет однозначный смысл.
+</Definition>
+
+Ключевая мысль: **один термин может означать разное в разных контекстах, и это нормально.**
+
+Пример: слово `Order` в реальной e-commerce системе:
+
+| Контекст | Что такое `Order` | Ключевые поля |
+|--|--|--|
+| **Sales** | Оформленная заказ покупателя | items, customer, total_amount, status |
+| **Fulfillment** | Заказ к упаковке и отправке | items, warehouse, packed_at, shipping_address |
+| **Billing** | Финансовая транзакция | line_items, tax, invoice_number, paid_at |
+| **Analytics** | Событие покупки | order_id, customer_id, revenue, category_tags |
+
+Одно слово — четыре модели. В каждом контексте `Order` имеет собственный набор полей, инвариантов, поведения. Пытаться слить их в один «универсальный Order» — самая частая ошибка.
+
+<Callout kind="pitfall" title="Классическая ловушка: универсальный User">
+Одно из самых частых нарушений — единая модель `User`, которая знает про авторизацию, профиль, оплату, уведомления, историю заказов. `User` имеет 40 полей и 25 методов. Он импортируется отовсюду.
+
+Что делает — непонятно. Что меняется — все ломается. Каждая новая фича добавляет ещё поле.
+
+Правильно: `AuthUser` (id, credentials, roles) в `auth/`, `CustomerProfile` в `profile/`, `Billee` в `billing/`, `NotificationRecipient` в `notifications/`. Один *человек* — четыре модели, каждая в своём контексте, каждая знает только то, что ей нужно.
+</Callout>
+
+## Как определить, где границы контекста
+
+Три сигнала:
+
+**1. Один термин — разный смысл.** Если разработчики из команд-соседей понимают `Product` по-разному — вы уже пересекли границу контекста.
+
+**2. Разные стейкхолдеры.** Sales работает с одним департаментом, Billing — с бухгалтерией, Shipping — с логистами. Разные заказчики требований — обычно разные контексты.
+
+**3. Разная скорость изменений.** Sales-модель может меняться каждую неделю (эксперименты с промо), Billing — раз в квартал (нормативы). Разная частота = разные жизненные циклы.
+
+Если хотя бы два сигнала совпали — рисуйте границу.
+
+## Границы контекста ≠ границы микросервиса
+
+<Callout kind="insight">
+Bounded Context — семантическая граница. Микросервис — деплойная единица. Они часто совпадают, но не обязаны.
+</Callout>
+
+Возможные комбинации:
+
+- **Один контекст = один микросервис.** Наиболее чистый случай. Легко масштабировать и деплоить.
+- **Один контекст = несколько микросервисов.** Например, split по нагрузке (Order-Command и Order-Query для CQRS). Один контекст, один язык — но разные сервисы.
+- **Модульный монолит: один процесс, несколько контекстов.** Каждый контекст — отдельный модуль с чёткими границами. Хороший стартовый вариант.
+- **Плохо: один микросервис = несколько контекстов.** Внутренний код становится distributed monolith. Термины ломаются на границе.
+
+## Как правильно: язык в коде
+
+Возьмём анонимизированный микросервис. Плохо и хорошо:
+
+```python
+# Плохо — общие термины, разрыв языка
+class OrderProcessor:                            # [!code highlight]
+    async def process(self, data: dict) -> None: # [!code highlight]
+        result = await self._api.call(data)
+        await self._db.save(data['id'], result)
+        await self._mq.send(result)
+
+# Хорошо — язык домена, конкретика
+class OrderStandardizeUseCase:
+    async def standardize(self, item: OrderItemMessage) -> None:
+        properties = self._collect_standardizable(item)
+        normalized = await self._normalizer.normalize(properties)
+        await self._items.mark_as_standardized(item.id, normalized)
+        await self._events.publish(StandardizationCompleted(item.id))
+```
+
+Второй вариант читается почти как английский: *«стандартизирует item, собрав нормализуемые свойства, отправляет нормализатору, отмечает как стандартизированный, публикует событие StandardizationCompleted»*. Это Ubiquitous Language в действии.
+
+## Anti-Corruption Layer
+
+<Definition term="Anti-Corruption Layer (ACL)" en="антикорруптивный слой" source="Evans, DDD, 2003">
+Изоляционный слой, который транслирует чужую модель в собственный язык. Защищает от «заражения» вашей модели чужими терминами и структурами.
+</Definition>
+
+Когда нужен ACL:
+
+- Интеграция с legacy-системой, чей язык не соответствует вашему домену.
+- Внешний API диктует термины, которые вам не подходят.
+- Партнёр использует другой язык, вы не можете заставить его меняться.
+- Вы переходите с одной модели на другую — старая ещё работает.
+
+### Пример: интеграция с внешним marketplace
+
+Внешний API — `marketplace-api`. Его язык: `sku`, `unit_price`, `stock_quantity`. Ваш язык: `product`, `catalog_price`, `available_units`. Термины не совпадают.
+
+**Без ACL:**
+
+```python
+# use case тонет в чужих терминах
+async def execute(self, cmd):
+    sku_response = await self._marketplace.get_sku(cmd.product_code)   # [!code highlight]
+    stock_qty = sku_response['stock_quantity']                         # [!code highlight]
+    unit_price = sku_response['unit_price']
+    # ... 30 строк маппинга и переводов туда-сюда
+```
+
+Через полгода `marketplace-api` меняет `unit_price` на `price_ex_tax` — вы меняете код в 12 местах.
+
+**С ACL:**
+
+```python
+# app/infrastructure/marketplace/acl.py
+class MarketplaceAdapter:                                              # [!code highlight]
+    """Anti-Corruption Layer: транслирует marketplace-язык в наш."""
+
+    async def get_product(self, product_code: ProductCode) -> Product:
+        raw = await self._client.get_sku(product_code.value)
+        return Product(
+            code=product_code,
+            catalog_price=Money(Decimal(raw['unit_price']), 'RUB'),
+            available_units=raw['stock_quantity'],
+        )
+
+# app/application/use_cases/check_availability.py
+async def execute(self, cmd):
+    product = await self._marketplace.get_product(cmd.product_code)   # [!code highlight]
+    if product.available_units < cmd.required:
+        raise NotEnoughStock(product.code)
+```
+
+Use case говорит на вашем языке. Если `marketplace-api` завтра переименует `unit_price` — вы правите одну строчку в ACL.
+
+<Aside title="ACL стоит дорого — когда он оправдан">
+ACL — не бесплатный слой. Каждый вызов через ACL требует маппинга. Дублирование моделей, дополнительные тесты.
+
+Когда стоит:
+- Внешняя система — legacy или партнёр, вы не можете влиять на её язык.
+- Термины серьёзно расходятся — не просто разные имена полей, а разная семантика.
+- Планируется миграция — ACL позволит переключиться на другой источник данных незаметно для core.
+
+Когда не стоит:
+- Внешний API — ваш же микросервис, язык согласуется. Достаточно тонкого клиента.
+- Простой CRUD с 3 полями и одинаковыми терминами. ACL здесь — оверхэд.
+</Aside>
+
+## Как не надо
+
+### 1. Универсальная модель через все контексты
+
+```python bad title="app/models/user.py"
+class User(Base):                                        # [!code highlight]
+    """Универсальный пользователь для всех контекстов."""
+    id: Mapped[int]
+    email: Mapped[str]
+    password_hash: Mapped[str]
+    profile_photo_url: Mapped[str | None]
+    billing_address: Mapped[str | None]
+    credit_limit: Mapped[Decimal | None]
+    marketing_opt_in: Mapped[bool]
+    orders_count: Mapped[int]
+    last_login: Mapped[datetime | None]
+    # ... 30 полей
+```
+
+Один класс — четыре контекста. Изменения в auth ломают billing, изменения в marketing — auth. Каждая команда боится трогать.
+
+Правильно: `AuthUser` в контексте auth, `Customer` в sales, `Billee` в billing, `Subscriber` в marketing. Каждый — со своим набором полей. Общий только `UserId`.
+
+### 2. Общие термины в именах
+
+```python bad
+class OrderManager:                          # [!code highlight]
+    def process_order(self, data): ...       # [!code highlight]
+    def handle_order(self, order): ...       # [!code highlight]
+    def do_stuff(self, order_id): ...        # [!code highlight]
+```
+
+`Manager`, `process`, `handle` — маскировка неопределённости. Что именно делает `handle_order`? Confirm? Cancel? Reship?
+
+Правильно: конкретные бизнес-глаголы. `Order.confirm()`, `Order.cancel()`, `Order.request_refund()`. Каждый метод отражает событие в домене.
+
+### 3. Технический язык вместо доменного
+
+```python bad
+class Order:
+    def sync_to_db(self): ...                # [!code highlight]
+    def serialize_for_api(self): ...         # [!code highlight]
+    def to_dict(self): ...                   # [!code highlight]
+    def from_row(cls, row): ...              # [!code highlight]
+```
+
+Domain-класс знает про БД, API, dict. Половина методов — про технические детали. Ubiquitous Language погиб.
+
+Правильно: `Order` не знает про БД. Persistence — задача Repository. Serialization — задача mapper'а в infrastructure. Domain — про бизнес-инварианты и события.
+
+### 4. Отсутствие ACL при интеграции с чужой системой
+
+```python bad
+async def execute(self, cmd):
+    resp = await self._legacy_api.query({'q': 'ORDR', 'params': {'id': cmd.order_id}})
+    if resp['status_code'] == 200:                                            # [!code highlight]
+        data = resp['payload'][0]                                             # [!code highlight]
+        our_order = OurOrder(id=data['ORDER_ID'], amt=Decimal(data['AMT']))  # [!code highlight]
+```
+
+Use case знает про формат legacy-API, коды статусов, странные имена полей. Каждое изменение в legacy ломает вашу бизнес-логику.
+
+Правильно: `LegacyOrderAdapter` инкапсулирует legacy-протокол, возвращает `Order` в вашем языке. Use case не знает, что за системой прячется — legacy или новый API.
+
+## Пример: карта контекстов e-commerce
+
+Рассмотрим типичную e-commerce систему:
+
+```
+┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+│    Sales     │     │  Fulfillment │     │   Billing    │
+│              │────▶│              │────▶│              │
+│  Order       │     │  Shipment    │     │  Invoice     │
+│  Customer    │     │  Warehouse   │     │  Payment     │
+│  Product     │     │  Carrier     │     │  Refund      │
+└──────────────┘     └──────────────┘     └──────────────┘
+       │                                          │
+       ▼                                          ▼
+┌──────────────┐                          ┌──────────────┐
+│  Marketing   │                          │  Accounting  │
+│              │                          │              │
+│  Campaign    │                          │  Ledger      │
+│  Segment     │                          │  Statement   │
+│  Coupon      │                          │  Tax         │
+└──────────────┘                          └──────────────┘
+```
+
+- Sales говорит: «оформлен заказ на 3 позиции».
+- Fulfillment переводит: «на склад пришёл shipment на комплектацию».
+- Billing переводит: «сгенерирован invoice на 5000 ₽».
+
+Всё это — про один «заказ», но каждый контекст видит своё. Термины не пересекаются.
+
+## Trade-offs
+
+| Ситуация | Bounded Context оправдан | Один общий контекст |
+|--|--|--|
+| Разные стейкхолдеры для разных частей системы | ✓ | |
+| Одно слово в разных ролях значит разное | ✓ | |
+| Планируется microservices decomposition | ✓ | |
+| Внутренний CRUD-инструмент на 2 недели | | ✓ |
+| Домен из 5 сущностей без явной специализации | | ✓ |
+| Один эксперт, одна команда, один язык | | ✓ |
+
+## В твоём же коде
+
+Анонимизированный микросервис — простой случай: один сервис = один контекст = стандартизация характеристик товарных позиций.
+
+Что здесь хорошо:
+- Термины бизнеса (`item`, `characteristic`, `normalization`) появляются в коде.
+- Нет универсальных `Process`, `Manager`, `Data`.
+- Внешний `marketplace-api` инкапсулирован в `MarketplaceAdapter` — примитивная форма ACL.
+
+Что можно улучшить:
+- `matcher-service` (потребитель наших событий) диктует формат события (`values[0].normalized`, `length_normalized`). Мы транслируем это внутри use case — язык consumer'а протек в наш core. Правильно: ACL на исходящей стороне — `OutgoingMessageMapper` в `infrastructure/rabbitmq/`.
+
+Это — тот самый разбор из [Case study → mapper-in-use-case](/case-study/).
+
+## Дальнейшее чтение
+
+- **Eric Evans.** *Domain-Driven Design.* Part IV (Strategic Design) — оригинальные главы про Ubiquitous Language и Bounded Context.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Chapter 2 — Domains, Subdomains, and Bounded Contexts.
+- **Vaughn Vernon.** *Domain-Driven Design Distilled.* Chapters 2–3 — быстрое введение с примерами.
+- **Herberto Graça.** [*Ubiquitous Language.*](https://herbertograca.com/2017/07/03/the-software-architecture-chronicles/) Практика применения.
+- **Alberto Brandolini.** *EventStorming.* Метод коллективного построения Ubiquitous Language.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'ubiquitous-language',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Что означает Ubiquitous Language?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Английский как язык программирования', correct: false, explanation: 'Не про язык программирования.' },
+          { id: 'b', label: 'Единый словарь бизнеса, разработки и кода внутри одного контекста', correct: true, explanation: 'Верно. Формулировка Evans.' },
+          { id: 'c', label: 'Универсальный API для всех сервисов', correct: false, explanation: 'Не связано.' },
+          { id: 'd', label: 'Стандарт документации', correct: false, explanation: 'Мимо.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Bounded Context — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Микросервис', correct: false, explanation: 'Не одно и то же. Микросервис — деплойная единица.' },
+          { id: 'b', label: 'Пакет в коде', correct: false, explanation: 'Слишком узко.' },
+          { id: 'c', label: 'Семантическая граница, где термины Ubiquitous Language консистентны', correct: true, explanation: 'Верно.' },
+          { id: 'd', label: 'Изолированный процесс в ОС', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Что делает Anti-Corruption Layer?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Транслирует чужую модель в собственный язык', correct: true, explanation: 'Верно. Основная задача ACL.' },
+          { id: 'b', label: 'Защищает вашу модель от навязанной чужой', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'Ускоряет работу с внешним API', correct: false, explanation: 'Наоборот, добавляет слой.' },
+          { id: 'd', label: 'Позволяет менять источник данных без правки core', correct: true, explanation: 'Верно.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Признак нарушения Ubiquitous Language:',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'В базе users, в коде Account, в UI «профиль» — разные имена для одного', correct: true, explanation: 'Верно. Синонимы разрушают язык.' },
+          { id: 'b', label: 'Разработчик каждый раз «переводит» ТЗ на техтермины', correct: true, explanation: 'Верно. Классический сигнал.' },
+          { id: 'c', label: 'В коде используются английские идентификаторы', correct: false, explanation: 'Само по себе не проблема.' },
+          { id: 'd', label: 'Общие термины Manager, Process, Handle в именах классов', correct: true, explanation: 'Верно. Маскировка неопределённости.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Универсальный класс User с полями auth, profile, billing, marketing — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Хорошо, экономит код', correct: false, explanation: 'Ловушка. Экономия сейчас — боль потом.' },
+          { id: 'b', label: 'Признак смешивания нескольких Bounded Contexts', correct: true, explanation: 'Верно. Каждый контекст должен иметь собственную модель.' },
+          { id: 'c', label: 'Правильное применение DRY', correct: false, explanation: 'DRY — про знание, не про синтаксис. См. главу Foundations.' },
+          { id: 'd', label: 'Норма для микросервисов', correct: false, explanation: 'Нет, это distributed monolith в перспективе.' },
+        ],
+      },
+    ],
+  }}
+/>

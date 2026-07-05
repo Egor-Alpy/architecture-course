@@ -1,33 +1,529 @@
 ---
-title: 'DDD Tactical: Entity, VO, Aggregate'
+title: 'DDD Tactical: Entity, Value Object, Aggregate'
 order: 9
 level: 3
-status: draft
-description: 'Tactical patterns DDD: Entity, Value Object, Aggregate, Domain Service. Правила проектирования агрегатов.'
+status: published
+description: 'Entity, Value Object, Aggregate, Domain Service. Правила Vernon для aggregate. Как выбрать transactional boundary.'
 tldr:
   - 'Entity — идентичность важнее значений. Value Object — наоборот.'
-  - 'Aggregate — транзакционная граница. Один aggregate — одна транзакция.'
-  - 'Правила Vernon для aggregate: small, reference by ID, eventual consistency между aggregate.'
-  - 'Domain Service — когда логика не помещается ни в одну entity.'
+  - 'Aggregate — транзакционная граница. Одно бизнес-действие = один aggregate = одна транзакция.'
+  - 'Правила Vernon: small aggregates, ссылки по ID между aggregate, eventual consistency между ними.'
+  - 'Domain Service — когда логика не помещается ни в одну entity, но остаётся в домене.'
 sources:
   - evans-ddd
   - vernon-implementing-ddd
   - vernon-effective-aggregate-design
-tags: [ddd, tactical, aggregate, entity, value-object]
+  - wlaschin-domain-modeling
+  - percival-cosmic-python
+tags: [ddd, tactical, aggregate, entity, value-object, domain-service]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 3.
+## Зачем эта глава
 
-Темы:
+Tactical DDD — конкретный инструмент проектирования domain-модели. Без него Clean Architecture и Hexagonal превращаются в пустую скорлупу: слои есть, но что в них лежит — непонятно. Entity, Value Object и особенно Aggregate — три понятия, которые определяют, как думать о бизнес-логике.
 
-- Entity vs Value Object: identity vs equality by value.
-- Value Object как замена «примитивам» (примитивная одержимость).
-- Aggregate: root, invariants, transactional boundary.
-- Правила Vernon (Effective Aggregate Design):
-  1. Small aggregates.
-  2. Reference other aggregates by identity.
-  3. Update aggregates eventually consistent.
-- Domain Service, когда без него нельзя.
-- Immutability, конструкторы, factories.
+Ошибка в границах aggregate — самая дорогая ошибка в DDD. Разберём её отдельно.
+
+## Entity vs Value Object
+
+<Definition term="Entity" en="сущность" source="Evans, DDD, 2003">
+Объект, идентичность которого сохраняется во времени и отличает его от других объектов, даже если все остальные поля совпадают.
+</Definition>
+
+<Definition term="Value Object" en="значимый объект" source="Evans, DDD, 2003">
+Объект без собственной идентичности. Равенство определяется значениями всех полей. Immutable.
+</Definition>
+
+Разница не в структуре, а в **семантике**:
+
+- Два `Customer` с одинаковыми именами и адресами — **разные люди**. Это Entity: важна идентичность.
+- Два `Money(100, 'RUB')` — **одно и то же**. Это Value Object: важны значения.
+
+Тест: **если поменять поле, это ещё тот же объект?**
+
+- `Customer.email = 'new@example.com'` — тот же клиент. Entity.
+- `Money.amount = 200` — уже другая сумма. Value Object.
+
+### Пример Entity
+
+```python title="app/domain/order.py"
+@dataclass
+class Order:
+    id: OrderId                            # [!code highlight]
+    customer_id: CustomerId
+    items: list[OrderLine]
+    status: OrderStatus
+    placed_at: datetime
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Order):
+            return NotImplemented
+        return self.id == other.id           # [!code highlight]
+
+    def __hash__(self) -> int:
+        return hash(self.id)
+```
+
+- Идентичность — `id` (obычно `OrderId` — сам является Value Object).
+- Равенство — только по `id`, независимо от полей.
+- `status` может меняться со временем — заказ остаётся тем же.
+
+### Пример Value Object
+
+```python title="app/domain/money.py"
+@dataclass(frozen=True)                    # [!code highlight]
+class Money:
+    amount: Decimal
+    currency: Currency
+
+    def __post_init__(self):
+        if self.amount < 0:
+            raise DomainError('amount must be non-negative')
+
+    def __add__(self, other: 'Money') -> 'Money':
+        if self.currency != other.currency:
+            raise DomainError(f'cannot add {self.currency} and {other.currency}')
+        return Money(self.amount + other.amount, self.currency)
+
+    def __mul__(self, factor: Decimal) -> 'Money':
+        return Money(self.amount * factor, self.currency)
+```
+
+- **`frozen=True`** — immutable. Гарантия на уровне рантайма.
+- **Инкапсулирует правила** — нельзя сложить рубли с долларами, нельзя быть отрицательным.
+- **Равенство автоматом** — через `@dataclass` по полям.
+- **Operator overloading** — `money + money`, `money * factor` работают как ожидается.
+
+<Callout kind="insight" title="Primitive Obsession — типичный smell">
+Когда вместо `Money` в коде везде `Decimal` + отдельно `currency: str` — это primitive obsession. Правила складывания сумм размазаны по коду, валидация валют повторяется, отрицательные суммы никто не проверяет.
+
+Value Objects решают primitive obsession в один шаг. Не `email: str` — `email: Email`. Не `phone: str` — `phone: PhoneNumber`. Каждый VO инкапсулирует валидацию.
+</Callout>
+
+## Aggregate
+
+<Definition term="Aggregate" en="агрегат" source="Evans, DDD, 2003">
+Кластер связанных Entity и Value Object, к которым доступ снаружи возможен только через одну Entity — Aggregate Root.
+</Definition>
+
+<Definition term="Aggregate Root" en="корень агрегата">
+Единственная Entity в aggregate, к которой имеет доступ внешний код. Владеет child entities и защищает инварианты.
+</Definition>
+
+Aggregate — самое сложное понятие в DDD и самое дорогое, если ошибиться.
+
+### Пример: Order + OrderLine
+
+```python title="app/domain/order.py"
+@dataclass
+class OrderLine:                                  # [!code highlight]
+    product_id: ProductId
+    quantity: int
+    unit_price: Money
+
+    @property
+    def total(self) -> Money:
+        return self.unit_price * self.quantity
+
+
+@dataclass
+class Order:                                      # [!code highlight]
+    """Aggregate Root."""
+    id: OrderId
+    customer_id: CustomerId
+    _lines: list[OrderLine]
+    status: OrderStatus = OrderStatus.DRAFT
+
+    @property
+    def total(self) -> Money:
+        return sum((line.total for line in self._lines), start=Money.zero('RUB'))
+
+    def add_line(self, product_id: ProductId, quantity: int, price: Money) -> None:
+        if self.status is not OrderStatus.DRAFT:
+            raise DomainError('cannot add lines to non-draft order')
+        if quantity <= 0:
+            raise DomainError('quantity must be positive')
+        self._lines.append(OrderLine(product_id, quantity, price))
+
+    def submit(self) -> None:
+        if self.status is not OrderStatus.DRAFT:
+            raise DomainError(f'cannot submit order in state {self.status}')
+        if not self._lines:
+            raise DomainError('cannot submit empty order')
+        self.status = OrderStatus.SUBMITTED
+```
+
+Что здесь важно:
+
+- **`Order` — Root, `OrderLine` — child.** Внешний код никогда не работает с `OrderLine` напрямую.
+- **`_lines` — private.** Модификации только через методы `Order`.
+- **Инвариант защищён.** «Нельзя добавить строку в submitted заказ» проверяется внутри `add_line`. Никакой внешний код не может сломать это правило.
+- **`total` вычисляется, а не хранится.** Не может рассинхронизироваться с реальностью.
+
+### Почему нельзя работать с `OrderLine` напрямую
+
+Ситуация без Root:
+
+```python bad
+# где-то в use case
+order = orders.find(order_id)
+line = order.lines[0]
+line.quantity = 5             # ← прямая модификация child'а     # [!code highlight]
+```
+
+Проблемы:
+
+1. **Инвариант `Order` не проверен.** Может быть, заказ уже submitted, а вы поменяли количество.
+2. **`Order.total` не пересчитан** — если это кэшированное поле, оно устарело.
+3. **Логика размазана.** «Как правильно менять quantity» разбросано по use case'ам.
+
+Правильно:
+
+```python
+order.change_quantity(product_id, 5)   # метод aggregate root
+```
+
+Внутри проверяется всё, что нужно. Одна точка изменения — одна точка контроля.
+
+## Правила Vernon для Aggregate
+
+В [*Effective Aggregate Design*](https://www.dddcommunity.org/library/vernon_2011/) (2011) Vaughn Vernon сформулировал 4 правила, которые сохраняют aggregate работоспособными.
+
+<Steps>
+<>
+**Правило 1. Модель настоящие инварианты внутри aggregate.**
+
+Только правила, которые *должны* быть консистентны транзакционно, живут внутри aggregate. Всё остальное — вне.
+
+Пример: «сумма order.total = сумме line.total» — инвариант Order. Живёт внутри. «Клиент должен иметь лимит выше total» — инвариант между Order и Customer. Живёт в domain service или eventual consistency.
+</>
+<>
+**Правило 2. Проектируйте маленькие агрегаты.**
+
+Крупные aggregate — узкое место. Load всего заказа со всеми ~1000 lines в память для изменения одного поля — плохо. Крупный aggregate = крупный lock.
+
+Vernon: «Small aggregates, please».
+</>
+<>
+**Правило 3. Ссылайтесь на другие aggregate по идентификатору.**
+
+`Order.customer` — не ссылка на объект `Customer`, а `customer_id: CustomerId`. Иначе загрузка `Order` тянет за собой `Customer`, `Customer` тянет свой `AddressBook`, и получается граф на пол-БД.
+</>
+<>
+**Правило 4. Используйте eventual consistency между aggregate.**
+
+`Order.place()` изменяет `Order`. Если нужно уменьшить `Inventory.stock` — это отдельный aggregate, отдельная транзакция. Между ними — событие (`OrderPlaced`) и обработчик (`InventoryReserver`).
+
+Не пытайтесь быть strongly consistent между aggregate — вы боретесь с распределённой системой.
+</>
+</Steps>
+
+### Пример правил 3 и 4
+
+```python
+@dataclass
+class Order:
+    id: OrderId
+    customer_id: CustomerId          # ← не Customer, а CustomerId              # [!code highlight]
+    lines: list[OrderLine]
+    total: Money
+
+    def place(self, customer_credit_limit: Money) -> 'OrderPlaced':
+        if self.total > customer_credit_limit:                                 # [!code highlight]
+            raise DomainError('over credit limit')
+        self.status = OrderStatus.PLACED
+        return OrderPlaced(order_id=self.id, customer_id=self.customer_id)
+```
+
+- Ссылка на клиента — `customer_id`, не сам объект.
+- Инвариант «total ≤ credit_limit» проверяется, но `credit_limit` **передаётся снаружи** — application service его загрузил и передал. Между `Order` и `Customer` нет прямой связи в памяти.
+- `place()` возвращает событие. Реакция на него (напр. `InventoryReserver`) — в отдельной транзакции.
+
+## Domain Service
+
+Иногда логика **не помещается** ни в одну Entity. Пример: правило начисления скидки, зависящее от Order, Customer и Region — трёх разных aggregate.
+
+<Definition term="Domain Service" en="доменный сервис" source="Evans, DDD, 2003">
+Операция, которая является частью domain, но не может быть естественно отнесена ни к одной Entity или Value Object.
+</Definition>
+
+Признаки Domain Service:
+
+- Оперирует несколькими aggregate.
+- Нет собственного состояния (stateless).
+- Логика чисто доменная — никакой инфраструктуры, никаких портов.
+- Отдельный класс, но живёт в `domain/`.
+
+### Пример: PricingPolicy
+
+```python title="app/domain/services/pricing_policy.py"
+class PricingPolicy:
+    """Правило расчёта финальной цены заказа с учётом клиента и региона."""
+
+    def calculate(
+        self,
+        order: Order,
+        customer: Customer,
+        region: Region,
+    ) -> Money:
+        base = order.subtotal
+        discount = customer.discount_for(base)
+        tax = region.apply_taxes(base - discount)
+        return tax
+```
+
+- Оперирует тремя aggregate root'ами. Ни одной не «принадлежит».
+- Нет состояния — можно вызвать как функцию.
+- Инжектится в application service:
+
+```python title="app/application/place_order.py"
+class PlaceOrderCommandHandler:
+    def __init__(self, ..., pricing: PricingPolicy):
+        self._pricing = pricing
+
+    async def execute(self, cmd):
+        order = ...
+        customer = ...
+        region = ...
+        final = self._pricing.calculate(order, customer, region)
+        order.apply_final_price(final)
+```
+
+## Как не надо
+
+### 1. Большие агрегаты
+
+```python bad
+class Customer:
+    orders: list[Order]                # [!code highlight]
+    addresses: list[Address]           # [!code highlight]
+    payment_methods: list[PaymentMethod]
+
+    def add_order(self, order): ...
+    def cancel_order(self, order_id): ...
+    def add_address(self, address): ...
+    def add_payment_method(self, pm): ...
+```
+
+`Customer` знает про все свои заказы. Загрузка Customer'а тянет все заказы. Транзакция создания нового заказа блокирует чтение старых. Ужас.
+
+Правильно: `Order` — отдельный aggregate. `Customer.orders` — не поле, а запрос через repository: `orders.find_by_customer(customer_id)`.
+
+### 2. Прямые ссылки между aggregate
+
+```python bad
+class Order:
+    customer: Customer               # [!code highlight]
+
+    def total_with_discount(self):
+        return self.total - self.customer.discount   # [!code highlight]
+```
+
+`Order` держит объект `Customer` в памяти. При загрузке заказа — обязательно загрузить клиента. Если клиент удалён — orphan reference.
+
+Правильно: `customer_id: CustomerId` + передавать `Customer` в методы через параметр (когда нужен) или через application service.
+
+### 3. Setter'ы вместо методов
+
+```python bad
+class Order:
+    status: OrderStatus              # public!            # [!code highlight]
+    total: Money                     # public!            # [!code highlight]
+
+# внешний код:
+order.status = OrderStatus.CONFIRMED    # !!             # [!code highlight]
+order.total = new_total
+```
+
+`Order` анемичен. Инварианты не защищены. `status = CONFIRMED` можно установить, не проверив `_lines`.
+
+Правильно: private-поля, методы для изменений. `order.confirm()`, `order.recalculate_total()`.
+
+### 4. Domain Service с состоянием или инфраструктурой
+
+```python bad title="app/domain/services/pricing_policy.py"
+from app.infrastructure.tax_api_client import TaxApiClient   # !!  # [!code highlight]
+
+class PricingPolicy:
+    def __init__(self, client: TaxApiClient):                # [!code highlight]
+        self._client = client
+        self._cache: dict = {}                                # [!code highlight]
+
+    def calculate(self, order, customer, region):
+        tax = self._client.get_tax(region)
+        ...
+```
+
+Domain Service держит state (`_cache`) и знает про инфраструктуру (`TaxApiClient`). Это уже не Domain Service, а Application Service.
+
+Правильно: `PricingPolicy` — pure function. Данные (tax rates) передаются в параметрах. Кэширование — задача другого слоя.
+
+## Порядок работы в use case
+
+```python title="app/application/place_order.py"
+class PlaceOrderCommandHandler:
+    def __init__(
+        self,
+        orders: OrderRepositoryPort,
+        customers: CustomerRepositoryPort,
+        regions: RegionRepositoryPort,
+        pricing: PricingPolicy,
+        uow: UnitOfWork,
+        events: EventPublisherPort,
+    ) -> None:
+        self._orders = orders
+        self._customers = customers
+        self._regions = regions
+        self._pricing = pricing
+        self._uow = uow
+        self._events = events
+
+    async def execute(self, cmd: PlaceOrderCommand) -> OrderId:
+        async with self._uow:
+            # 1. Загружаем нужные aggregate root'ы
+            customer = await self._customers.find_by_id(cmd.customer_id)
+            if customer is None:
+                raise CustomerNotFound(cmd.customer_id)
+            region = await self._regions.find_by_id(customer.region_id)
+
+            # 2. Создаём новый aggregate
+            order = Order.draft(customer_id=customer.id)
+            for item in cmd.items:
+                order.add_line(item.product_id, item.quantity, item.price)
+
+            # 3. Применяем domain service
+            final_price = self._pricing.calculate(order, customer, region)
+            order.apply_final_price(final_price)
+
+            # 4. Совершаем бизнес-действие
+            event = order.place(customer.credit_limit)
+
+            # 5. Персистим
+            await self._orders.save(order)
+
+            # 6. Публикуем событие
+            await self._events.publish(event)
+
+            return order.id
+```
+
+Шаги: **load → create/mutate → save → publish**. Логика — внутри aggregate и domain service. Application service — тонкий оркестратор.
+
+## Trade-offs
+
+| Ситуация | Rich domain оправдан | Anemic + Service |
+|--|--|--|
+| Много бизнес-инвариантов | ✓ | |
+| Разработчики любят думать в OOP | ✓ | |
+| Сервис-оркестратор без своих правил | | ✓ |
+| CRUD без правил | | ✓ |
+| Функциональный подход (Wlaschin: DMMF) | | (иначе) |
+
+## В твоём же коде
+
+Анонимизированный микросервис почти не имеет domain-модели — папка `domain/` пуста. Это приемлемо, потому что сервис-оркестратор: получил сообщение, распарсил, вызвал marketplace, сохранил, отправил. Собственных инвариантов нет.
+
+Как бы это выглядело, если бы инварианты появились:
+
+```python title="app/domain/normalization_batch.py"
+@dataclass
+class NormalizationBatch:
+    """Aggregate: пакет характеристик к нормализации."""
+    id: BatchId
+    item_id: ItemId
+    _properties: list[PropertyToNormalize]
+    _max_size: ClassVar[int] = 100
+
+    def add_property(self, name: str, value: str, unit: str | None) -> None:
+        if len(self._properties) >= self._max_size:
+            raise DomainError(f'batch cannot exceed {self._max_size} properties')
+        if not name:
+            raise DomainError('property name is required')
+        self._properties.append(PropertyToNormalize(name, value, unit))
+
+    def can_be_normalized(self) -> bool:
+        return len(self._properties) > 0
+
+    def to_request_lines(self) -> list[str]:
+        return [p.to_line() for p in self._properties]
+```
+
+Такой aggregate защитит инварианты «не больше 100 характеристик за раз», «не нормализуем пустой пакет». Сейчас эти проверки размазаны по `_collect_properties` в use case.
+
+Правильно ли вводить aggregate? Только если инварианты действительно есть. Иначе — overengineering.
+
+## Дальнейшее чтение
+
+- **Eric Evans.** *Domain-Driven Design.* Part II. Entity, Value Object, Aggregate, Domain Service, Repository, Factory.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Chapter 5–7 — Entity, VO, Aggregate.
+- **Vaughn Vernon.** [*Effective Aggregate Design.*](https://www.dddcommunity.org/library/vernon_2011/) 3 статьи. Обязательно.
+- **Scott Wlaschin.** *Domain Modeling Made Functional.* DDD через типы в F#. Идеи применимы к любому языку с типами.
+- **Harry Percival, Bob Gregory.** *Architecture Patterns with Python.* Chapter 7 — Aggregates и consistency boundaries.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'ddd-tactical',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Что отличает Entity от Value Object?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Entity mutable, Value Object immutable', correct: false, explanation: 'Это следствие, не первопричина.' },
+          { id: 'b', label: 'Entity имеет идентичность, Value Object равенство по значениям всех полей', correct: true, explanation: 'Верно. Ключевая разница.' },
+          { id: 'c', label: 'Entity живёт в БД, Value Object — в памяти', correct: false, explanation: 'Persistence не при чём.' },
+          { id: 'd', label: 'Entity наследуется от базового класса', correct: false, explanation: 'Не обязательно.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Правило Vernon про связи между aggregate:',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Прямая ссылка на объект — быстрее и удобнее', correct: false, explanation: 'Ошибка — тянет граф.' },
+          { id: 'b', label: 'Ссылаться на другие aggregate по идентификатору, а не по объекту', correct: true, explanation: 'Верно. Правило 3 из Effective Aggregate Design.' },
+          { id: 'c', label: 'Полный граф в памяти для консистентности', correct: false, explanation: 'Противоположно правилу Vernon.' },
+          { id: 'd', label: 'Прямая ссылка только для read-only', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Зачем нужен Aggregate Root?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Защищает инварианты aggregate — изменение child проходит через методы Root', correct: true, explanation: 'Верно. Инкапсуляция.' },
+          { id: 'b', label: 'Единственная точка внешнего доступа к aggregate', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'Позволяет обходиться без Repository', correct: false, explanation: 'Не связано.' },
+          { id: 'd', label: 'Обеспечивает транзакционную границу', correct: true, explanation: 'Верно. Один aggregate = одна транзакция.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Domain Service отличается от Application Service тем, что...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Работает только с одним aggregate', correct: false, explanation: 'Наоборот, Domain Service нужен когда aggregate несколько.' },
+          { id: 'b', label: 'Не имеет собственного состояния и не знает про инфраструктуру', correct: true, explanation: 'Верно. Чистая бизнес-логика между несколькими aggregate.' },
+          { id: 'c', label: 'Асинхронный', correct: false, explanation: 'Не связано.' },
+          { id: 'd', label: 'Всегда возвращает event', correct: false, explanation: 'Не обязательно.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Что не так с большим aggregate (Customer, содержащий все свои Orders)?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Загрузка тянет большой объём данных', correct: true, explanation: 'Верно.' },
+          { id: 'b', label: 'Транзакция блокирует и Customer, и все Orders одновременно', correct: true, explanation: 'Верно. Contention.' },
+          { id: 'c', label: 'Aggregate не работает с ORM', correct: false, explanation: 'Ортогонально.' },
+          { id: 'd', label: 'Крупные aggregate — узкое место при concurrent updates', correct: true, explanation: 'Верно. Vernon: small aggregates.' },
+        ],
+      },
+    ],
+  }}
+/>

@@ -182,6 +182,17 @@
   -webkit-user-select: none;
   touch-action: none;
   position: relative;
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+/*
+ * pointer-events НЕ наследуется в CSS автоматически. Явно отключаем
+ * pointer-события на всех потомках, иначе <pre> перехватывает pointerdown
+ * (text selection) и @dnd-kit не активируется.
+ */
+.card * {
+  pointer-events: none;
 }
 
 .card:active {
@@ -191,12 +202,6 @@
 .card:hover {
   border-color: var(--border-strong);
   background: var(--bg-surface);
-}
-
-/* Pointer-события идут только на .card. .cardBody и .code не перехватывают их,
-   иначе @dnd-kit не получает pointerdown. */
-.cardBody {
-  pointer-events: none;
 }
 
 .cardDragging {
@@ -215,7 +220,6 @@
 
 .cardBody {
   padding: var(--space-2);
-  pointer-events: none;
 }
 
 .cardFloating {
@@ -228,18 +232,23 @@
 .code {
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text-primary);
-  background: var(--bg-code);
-  padding: var(--space-2);
+  background: oklch(11% 0.008 240);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
-  overflow-x: auto;
-  white-space: pre;
   border: 1px solid var(--border-subtle);
+  /* Полностью отдаём код без обрезки — карточка адаптируется по высоте */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  margin: 0;
 }
 
 .code code {
   font-family: inherit;
+  display: block;
+  white-space: inherit;
 }
 
 .cardVerdict {
