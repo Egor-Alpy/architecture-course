@@ -1,0 +1,29 @@
+---
+title: 'Sync vs Async: где граница'
+order: 16
+level: 5
+status: draft
+description: 'Асинхронность в Python. Когда async оправдан, когда нет. GIL, event loop, structured concurrency.'
+tldr:
+  - 'Async ≠ параллелизм. asyncio — одна нить.'
+  - 'Async оправдан для I/O-bound задач с большим числом ожиданий.'
+  - 'CPU-bound код в async — тормозит event loop.'
+  - 'Structured concurrency (TaskGroup, anyio) сильно снижает сложность управления задачами.'
+sources:
+  - hettinger-async
+  - rossum-asyncio
+tags: [async, python, concurrency]
+---
+
+## В разработке
+
+Готова к волне 5.
+
+Темы:
+
+- Event loop, coroutine, await, cancel.
+- I/O-bound vs CPU-bound — почему asyncio для второго не подходит.
+- Structured concurrency: TaskGroup (Python 3.11+), anyio, trio.
+- Timeouts и cancel — CancelledError не exception.
+- Async в тестах: pytest-asyncio.
+- Когда стоит async, когда нет.

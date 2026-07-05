@@ -1,0 +1,80 @@
+---
+const year = new Date().getFullYear();
+---
+
+<footer class="site-footer">
+  <div class="site-footer__inner container">
+    <div class="site-footer__col">
+      <p class="mono muted">
+        <span class="accent">▸</span> architecture/course.ru
+      </p>
+      <p class="muted">
+        Курс о том, что работает, что не работает, и почему.
+      </p>
+    </div>
+
+    <nav class="site-footer__nav" aria-label="Разделы">
+      <p class="eyebrow">Разделы</p>
+      <a href="/toc/">Оглавление</a>
+      <a href="/glossary/">Глоссарий</a>
+      <a href="/library/">Библиотека</a>
+      <a href="/case-study/">Разбор</a>
+    </nav>
+
+    <nav class="site-footer__nav" aria-label="Начать">
+      <p class="eyebrow">Начать</p>
+      <a href="/chapters/foundations/">Фундамент</a>
+      <a href="/chapters/clean-architecture/">Clean Architecture</a>
+      <a href="/chapters/repository-pattern/">Repository Pattern</a>
+    </nav>
+
+    <div class="site-footer__col">
+      <p class="eyebrow">О сайте</p>
+      <p class="muted">
+        Курс собран из канонических источников: Fowler, Evans, Martin, Cockburn,
+        Vernon, Khorikov, Seemann.
+      </p>
+      <p class="muted mono">© {year}</p>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .site-footer {
+    margin-top: var(--space-9);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
+
+  .site-footer__inner {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-5);
+    padding-block: var(--space-7);
+  }
+
+  @media (min-width: 700px) {
+    .site-footer__inner {
+      grid-template-columns: 2fr 1fr 1fr 2fr;
+    }
+  }
+
+  .site-footer__col,
+  .site-footer__nav {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .site-footer__nav a {
+    color: var(--text-secondary);
+    text-decoration: none;
+  }
+
+  .site-footer__nav a:hover {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+  }
+</style>

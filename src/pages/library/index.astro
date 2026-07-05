@@ -1,0 +1,165 @@
+---
+import PageLayout from '../../layouts/PageLayout.astro';
+import { getCollection } from 'astro:content';
+
+const items = (await getCollection('library')).sort((a, b) => {
+  if (a.data.canonical !== b.data.canonical) return a.data.canonical ? -1 : 1;
+  return a.data.author.localeCompare(b.data.author);
+});
+
+const canonical = items.filter((i) => i.data.canonical);
+const rest = items.filter((i) => !i.data.canonical);
+
+const KIND_LABEL: Record<string, string> = {
+  book: 'книга',
+  article: 'статья',
+  talk: 'доклад',
+  blog: 'блог',
+  paper: 'работа',
+  course: 'курс',
+};
+---
+
+<PageLayout
+  title="Библиотека"
+  description="Первоисточники курса: книги, статьи, доклады."
+  eyebrow="Первоисточники"
+  heading="Библиотека"
+  lead={`${items.length} канонических работ, на которых стоит курс. Каноническая программа чтения помечена особо.`}
+>
+  <section class="lib-section">
+    <div class="lib-section__head">
+      <p class="eyebrow accent">Каноническая программа чтения</p>
+      <p class="muted">
+        {canonical.length} работ, покрывающих ~80% содержания курса. Читать в любом порядке.
+      </p>
+    </div>
+    <ul class="lib-list">
+      {canonical.map((it) => (
+        <li class="lib-item">
+          <div class="lib-item__meta">
+            <span class="mono muted">{KIND_LABEL[it.data.kind]}</span>
+            {it.data.year && <span class="mono muted">· {it.data.year}</span>}
+          </div>
+          <a href={it.data.url ?? '#'} class="lib-item__title" target={it.data.url ? '_blank' : undefined} rel={it.data.url ? 'noopener' : undefined}>
+            {it.data.title}
+          </a>
+          <p class="lib-item__author mono">{it.data.author}</p>
+          {it.data.note && <p class="lib-item__note muted">{it.data.note}</p>}
+          {it.data.topics.length > 0 && (
+            <div class="cluster lib-item__topics">
+              {it.data.topics.map((t) => <span class="tag mono">{t}</span>)}
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="lib-section">
+    <div class="lib-section__head">
+      <p class="eyebrow">Дополнительно</p>
+      <p class="muted">{rest.length} источников для углубления в конкретные темы.</p>
+    </div>
+    <ul class="lib-list">
+      {rest.map((it) => (
+        <li class="lib-item">
+          <div class="lib-item__meta">
+            <span class="mono muted">{KIND_LABEL[it.data.kind]}</span>
+            {it.data.year && <span class="mono muted">· {it.data.year}</span>}
+          </div>
+          <a href={it.data.url ?? '#'} class="lib-item__title" target={it.data.url ? '_blank' : undefined} rel={it.data.url ? 'noopener' : undefined}>
+            {it.data.title}
+          </a>
+          <p class="lib-item__author mono">{it.data.author}</p>
+          {it.data.note && <p class="lib-item__note muted">{it.data.note}</p>}
+          {it.data.topics.length > 0 && (
+            <div class="cluster lib-item__topics">
+              {it.data.topics.map((t) => <span class="tag mono">{t}</span>)}
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  </section>
+</PageLayout>
+
+<style>
+  .lib-section {
+    margin-block: var(--space-6);
+  }
+
+  .lib-section__head {
+    margin-bottom: var(--space-4);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .lib-section__head .eyebrow {
+    margin-bottom: var(--space-2);
+  }
+
+  .lib-list {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+    list-style: none;
+    padding-left: 0;
+  }
+
+  @media (min-width: 700px) {
+    .lib-list {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .lib-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    transition: border-color var(--duration-fast);
+  }
+
+  .lib-item:hover {
+    border-color: var(--border-strong);
+  }
+
+  .lib-item__meta {
+    display: flex;
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+  }
+
+  .lib-item__title {
+    font-family: var(--font-display);
+    font-size: var(--text-md);
+    line-height: var(--leading-snug);
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+
+  .lib-item__title:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+  }
+
+  .lib-item__author {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+
+  .lib-item__note {
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+
+  .lib-item__topics {
+    margin-top: var(--space-2);
+  }
+</style>

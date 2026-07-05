@@ -1,0 +1,30 @@
+---
+title: 'Messaging patterns: pub/sub, request/reply, RPC'
+order: 17
+level: 5
+status: draft
+description: 'Основные шаблоны межсервисной коммуникации. Enterprise Integration Patterns (Hohpe & Woolf).'
+tldr:
+  - 'Sync RPC (HTTP, gRPC) — простой, но связывает время жизни двух сервисов.'
+  - 'Async pub/sub (RabbitMQ, Kafka) — свобода, но eventual consistency.'
+  - 'Request/reply через async — редко нужен, признак недоделанного контракта.'
+  - 'Не путать message queue и event log — RabbitMQ ≠ Kafka по семантике.'
+sources:
+  - hohpe-eip
+  - richardson-microservices
+  - kleppmann-ddia
+tags: [messaging, integration, pub-sub, rabbitmq, kafka]
+---
+
+## В разработке
+
+Готова к волне 5.
+
+Темы:
+
+- Enterprise Integration Patterns Hohpe/Woolf как каталог.
+- Point-to-point vs pub/sub.
+- Delivery guarantees: at-most-once, at-least-once, exactly-once (миф).
+- Ordering, partitioning, keys.
+- Схема сообщения как контракт: JSON Schema, Protobuf, Avro.
+- RabbitMQ vs Kafka: разные модели, разные компромиссы.

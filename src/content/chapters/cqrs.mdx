@@ -1,0 +1,30 @@
+---
+title: 'CQRS'
+order: 20
+level: 6
+status: draft
+description: 'Command Query Responsibility Segregation. Когда read и write модели должны различаться.'
+tldr:
+  - 'CQRS — разделение моделей чтения и записи. Не обязательно два хранилища.'
+  - 'Показан у Greg Young в 2010. До этого — Meyer (Command-Query Separation).'
+  - 'Оправдан при разной нагрузке read/write или разных требованиях к формату.'
+  - 'CQRS ≠ Event Sourcing, хотя часто идут вместе.'
+sources:
+  - young-cqrs
+  - meyer-oosc
+  - fowler-cqrs
+tags: [cqrs, commands, queries]
+---
+
+## В разработке
+
+Готова к волне 6.
+
+Темы:
+
+- Command-Query Separation Мейера (1988) — истоки идеи.
+- Young 2010: CQRS как архитектурный паттерн.
+- Практика: разные модели для write (rich domain) и read (projections).
+- Синхронный vs асинхронный CQRS.
+- Когда НЕ применять: overkill для CRUD.
+- Комбинация CQRS + Event Sourcing.

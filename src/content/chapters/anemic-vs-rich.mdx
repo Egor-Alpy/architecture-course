@@ -1,0 +1,29 @@
+---
+title: 'Anemic vs Rich Domain Model'
+order: 15
+level: 4
+status: draft
+description: 'Fowler о анемичной модели. Когда rich model нужна, когда достаточно process-oriented.'
+tldr:
+  - 'Anemic Domain Model — Fowler назвал это антипаттерном в 2003. Данные без поведения.'
+  - 'Rich Domain — методы, инкапсулирующие инварианты, живут в entity.'
+  - 'Anemic оправдан для сервисов-оркестраторов без собственных правил.'
+  - 'Не бывает «частично rich» — либо инвариант защищён, либо нет.'
+sources:
+  - fowler-anemic-domain-model
+  - evans-ddd
+  - vernon-implementing-ddd
+tags: [anemic, rich, domain-model]
+---
+
+## В разработке
+
+Готова к волне 4.
+
+Темы:
+
+- Fowler 2003: почему anemic domain — антипаттерн.
+- Что такое rich domain: инварианты внутри aggregate.
+- Как выглядит правильный `Order.confirm()` вместо `OrderService.confirm(order)`.
+- Когда anemic оправдан (сервис-оркестратор, ETL, простой CRUD).
+- «Живой» пример: наш микросервис с пустой domain/ — обсуждение как в главе 06.

@@ -1,0 +1,442 @@
+---
+title: 'Clean Architecture'
+order: 6
+level: 2
+status: published
+description: 'Правило зависимостей, четыре слоя Uncle Bob и Screaming Architecture. Как связаны Clean, Hexagonal и Onion. Роль DI. Где что размещать в реальном Python-микросервисе.'
+tldr:
+  - 'Clean Architecture — не «правильный ответ», а формулировка одного семейства подходов. Hexagonal и Onion — про то же самое.'
+  - 'Единственное неотчуждаемое — правило зависимостей: стрелки направлены к центру.'
+  - 'Screaming Architecture часто важнее слоёв: структура папок должна кричать о бизнесе, а не о фреймворке.'
+  - 'Без Dependency Injection всё это не работает: use case не может знать реализацию.'
+sources:
+  - martin-clean-architecture
+  - martin-clean-architecture-blog
+  - cockburn-hexagonal
+  - palermo-onion
+  - graca-explicit-architecture
+  - vernon-implementing-ddd
+tags: [clean-architecture, hexagonal, onion, dependency-rule, di]
+---
+
+import Quiz from '../../components/interactive/Quiz/index.tsx';
+import LayerClassifier from '../../components/interactive/LayerClassifier/index.tsx';
+
+## История: одна идея, три названия
+
+В 2005 году Alistair Cockburn опубликовал ["Hexagonal Architecture"](https://alistair.cockburn.us/hexagonal-architecture/) — попытку структурно решить проблему тесной связи бизнес-логики с UI и БД. Ports & Adapters — вот и весь его словарь. Никаких «слоёв».
+
+В 2008-м Jeffrey Palermo в серии постов ["The Onion Architecture"](https://jeffreypalermo.com/2008/07/the-onion-architecture-part-1/) переформулировал идею как концентрические слои с зависимостями к центру. Domain — в самой сердцевине, инфраструктура — снаружи.
+
+В 2012-м Robert Martin в [посте "The Clean Architecture"](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html) синтезировал Hexagonal, Onion, DCI (Cope) и BCE (Jacobson) — представил четырёхслойную схему с use cases в центре.
+
+<Quote author="Herberto Graça" source="Explicit Architecture" year={2017}>
+The ideas presented in all of them are the same — following the same principles, sharing the same goals. Their differences are semantic: they use different names to describe the same things.
+</Quote>
+
+Все три — про одно: изолировать бизнес-логику от деталей реализации (framework, БД, транспорт), чтобы менять детали независимо.
+
+## Правило зависимостей
+
+<Definition term="Dependency Rule" en="правило зависимостей" source="Martin, Clean Architecture, 2017">
+Зависимости в исходном коде должны быть направлены только внутрь — от внешних слоёв к внутренним. Внутренний слой не знает ничего о внешнем.
+</Definition>
+
+Это единственное правило, которое не обсуждается. Всё остальное — организация слоёв, куда положить Port, сколько DI-контейнеров — вкусовщина и trade-offs.
+
+Стрелки в исходном коде: **всегда внутрь**. Стрелки во время выполнения (runtime): могут идти наружу (через DI внешние адаптеры «вставляются» в интерфейсы внутренних). Это и есть Dependency Inversion.
+
+## Четыре слоя Uncle Bob
+
+<Steps>
+<>
+**Entities.** Бизнес-правила уровня всего предприятия. Не путать с «сущностями БД». `Order`, у которого метод `apply_discount(percent)` проверяет инвариант «скидка ≤ 50%». Если завтра меняем систему — Entities остаются.
+</>
+<>
+**Use Cases.** Application-specific business rules. Оркестрация: получить `Order`, применить операцию, сохранить. Один use case = один бизнес-сценарий. `PlaceOrder`, `CancelOrder`, `RefundOrder`.
+</>
+<>
+**Interface Adapters.** Контроллеры, presenters, gateways, реализации репозиториев. Переводят данные из формата use case в формат внешнего мира и обратно.
+</>
+<>
+**Frameworks & Drivers.** БД, веб-фреймворк (FastAPI, Django), очередь (RabbitMQ), кэш (Redis). Всё, что вы не написали сами.
+</>
+</Steps>
+
+**Что чего не знает:**
+
+- Entities не знают про Use Cases.
+- Use Cases не знают про Interface Adapters.
+- Interface Adapters не знают про Frameworks (в идеале — свой Repository оборачивает драйвер БД).
+- Frameworks не знают ни о ком.
+
+## Screaming Architecture
+
+<Quote author="Robert C. Martin" source="Screaming Architecture" year={2011}>
+Your architectures should scream about the use cases of the application, and not about the frameworks you used.
+</Quote>
+
+Открываете папку проекта — что видите первым?
+
+**Плохо** (framework-centric):
+```
+├── controllers/
+├── models/
+├── serializers/
+├── views/
+├── urls/
+```
+
+**Хорошо** (business-centric):
+```
+├── orders/
+│   ├── place_order/
+│   ├── cancel_order/
+│   └── refund_order/
+├── payments/
+├── shipping/
+```
+
+Первая структура кричит: «это Django/Rails-проект». Вторая: «это система обработки заказов». Второе — важнее для команды.
+
+<Callout kind="insight">
+Тест: закройте `README.md`, откройте структуру папок. Понятно, что делает система, или только что она использует Flask?
+</Callout>
+
+## Как связаны Clean, Hexagonal и Onion
+
+| Аспект | Hexagonal | Onion | Clean |
+|--|--|--|--|
+| Единица разграничения | Port | Слой | Слой |
+| Центр | Application | Domain | Use Case |
+| Явно про DI | Нет | Да | Да |
+| Явно про папочную структуру | Нет | Да | Да |
+| Ключевое понятие | Adapter | Dependency Rule | Use Case |
+
+Практическая разница между тремя подходами — небольшая. Разница риторическая:
+
+- **Hexagonal** акцентирует **интерфейс** между core и всем остальным.
+- **Onion** акцентирует **domain** как ядро.
+- **Clean** акцентирует **use case** как единицу приложения.
+
+Комбинация «Hexagonal-слой + DDD tactical внутри» — самый частый вариант в живых проектах.
+
+## DI как основа
+
+Без Dependency Injection ничего из этого не работает.
+
+Логика: use case зависит от `RepositoryPort` (абстракция). Реальный `PostgresRepository` реализует Port. Use case не должен знать про Postgres — значит, кто-то должен связать интерфейс с реализацией. Этот кто-то — **composition root**.
+
+Три способа:
+
+- **Manual composition root.** Функция при старте создаёт все зависимости и передаёт в конструкторы. Идеально прозрачно, но громоздко на 50+ классов.
+- **DI-контейнер.** Библиотека автоматически связывает по типам. Экономит код, скрывает граф зависимостей — trade-off.
+- **Service Locator.** Классы сами достают зависимости из глобального реестра. **Антипаттерн** (см. ниже).
+
+## Как правильно: пример организации
+
+Пример структуры для FastAPI-микросервиса, ориентированный на один bounded context:
+
+```
+app/
+├── domain/                    # Слой Entities
+│   ├── order.py               # Aggregate Order + бизнес-инварианты
+│   ├── money.py               # Value Object
+│   └── errors.py              # Доменные исключения
+│
+├── application/               # Слой Use Cases + Ports
+│   ├── ports/
+│   │   ├── order_repository.py    # Protocol
+│   │   ├── payment_gateway.py     # Protocol
+│   │   └── event_publisher.py     # Protocol
+│   └── use_cases/
+│       ├── place_order.py
+│       ├── cancel_order.py
+│       └── refund_order.py
+│
+├── infrastructure/            # Слой Interface Adapters
+│   ├── db/
+│   │   ├── models.py              # SQLAlchemy ORM
+│   │   ├── postgres_order_repository.py
+│   │   └── mappers.py             # domain <-> ORM
+│   ├── payment/
+│   │   └── stripe_gateway.py
+│   └── messaging/
+│       └── rabbit_event_publisher.py
+│
+├── interface/                 # Слой Frameworks & Drivers
+│   ├── http/
+│   │   ├── routes/
+│   │   └── schemas.py             # Pydantic DTO
+│   └── amqp/
+│       └── handlers.py
+│
+└── composition_root.py        # DI-конфиг: Port → Adapter
+```
+
+Правило: **чем глубже в дереве — тем стабильнее модуль**. `domain/` меняется медленнее всего, `interface/` — быстрее всего.
+
+## Как правильно: Port через Python Protocol
+
+Structural subtyping (PEP 544) — идиоматичный способ определить Port:
+
+```python title="app/application/ports/order_repository.py"
+from typing import Protocol
+from app.domain.order import Order, OrderId
+
+class OrderRepositoryPort(Protocol):
+    async def find_by_id(self, order_id: OrderId) -> Order | None: ...
+    async def save(self, order: Order) -> None: ...
+```
+
+Что здесь хорошо:
+
+- Port живёт в `application/`, потому что use case диктует контракт.
+- Через `Protocol` — не требует наследования. `PostgresOrderRepository` не знает, что реализует Port. Инверсия чистая: клиент определяет интерфейс, реализация — просто удовлетворяет структурно.
+- Работает и как type-hint, и как runtime-проверка (с `@runtime_checkable`).
+
+<Aside title="Domain или Application для Port?">
+Спор старый. Аргумент за Domain: Port — часть контракта домена, «что нужно домену от инфраструктуры». Аргумент за Application: Port определён use case'ом, use case и должен владеть.
+
+Практически: если Port очень доменный (`InventoryReservationPort`, где `Inventory` — доменное понятие) — Domain. Если Port инфраструктурный (`EmailSenderPort`) — Application. Оба варианта совместимы с правилом зависимостей.
+</Aside>
+
+## Как правильно: composition root
+
+```python title="app/composition_root.py"
+from dishka import Provider, Scope, provide, make_async_container
+# ... импорты
+
+class AppProvider(Provider):
+    scope = Scope.APP
+
+    @provide
+    def get_engine(self) -> AsyncEngine:
+        return create_async_engine(settings.pg_dsn, poolclass=NullPool)
+
+    @provide
+    def get_order_repo(
+        self, session_factory: async_sessionmaker[AsyncSession]
+    ) -> OrderRepositoryPort:                        # [!code highlight]
+        return PostgresOrderRepository(session_factory)
+
+    @provide
+    def get_place_order(
+        self,
+        repo: OrderRepositoryPort,
+        gw: PaymentGatewayPort,
+        pub: EventPublisherPort,
+    ) -> PlaceOrderUseCase:
+        return PlaceOrderUseCase(repo=repo, gateway=gw, publisher=pub)
+```
+
+Здесь `Port → Adapter` собраны явно. Use case запрашивает Port, контейнер подставляет реализацию. Меняем `PostgresOrderRepository` на `InMemoryOrderRepository` в тестах — не трогаем use case.
+
+## Практика: разложите код по слоям
+
+<LayerClassifier client:visible id="clean-arch-classifier" />
+
+## Как не надо
+
+### Domain зависит от ORM
+
+```python bad title="app/domain/order.py"
+from sqlalchemy.orm import Mapped, mapped_column
+from app.infrastructure.db.base import Base
+
+class Order(Base):                                # [!code --]
+    __tablename__ = "orders"                      # [!code --]
+    id: Mapped[int] = mapped_column(primary_key=True)  # [!code --]
+    total: Mapped[Decimal]                        # [!code --]
+
+    def apply_discount(self, percent: Decimal) -> None:
+        self.total *= (1 - percent / 100)
+```
+
+`Order` унаследован от `Base` — доменная сущность теперь зависит от SQLAlchemy. Правило зависимостей нарушено: entity знает про infrastructure.
+
+<CodeCompare
+  badLabel="Domain знает ORM"
+  goodLabel="Domain изолирован"
+>
+<Fragment slot="bad">
+```python
+class Order(Base):
+    __tablename__ = "orders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    total: Mapped[Decimal]
+
+    def apply_discount(self, percent):
+        self.total *= (1 - percent / 100)
+```
+</Fragment>
+<Fragment slot="good">
+```python
+# domain/order.py
+@dataclass
+class Order:
+    id: OrderId
+    total: Money
+
+    def apply_discount(self, percent: Decimal) -> None:
+        if percent > 50:
+            raise DiscountTooBig()
+        self.total = self.total * (1 - percent / 100)
+
+# infrastructure/db/mappers.py
+def to_orm(order: Order) -> OrderRow: ...
+def to_domain(row: OrderRow) -> Order: ...
+```
+</Fragment>
+</CodeCompare>
+
+### Use case знает про транспорт
+
+```python bad
+class PlaceOrderUseCase:
+    async def execute(self, request: Request) -> Response:   # [!code highlight]
+        body = await request.json()
+        ...
+        return JSONResponse({"ok": True}, status_code=201)
+```
+
+Use case теперь зависит от FastAPI (`Request`, `JSONResponse`). Тестировать без ASGI-сервера нельзя. Замена FastAPI на что-то ещё требует правки всех use case'ов.
+
+Правильно: use case принимает `PlaceOrderCommand` (dataclass), возвращает `PlaceOrderResult`. HTTP-адаптер сам конвертирует.
+
+### Service Locator вместо DI
+
+```python bad
+class PlaceOrderUseCase:
+    async def execute(self, command):
+        repo = ServiceLocator.get(OrderRepositoryPort)   # [!code highlight]
+        gw = ServiceLocator.get(PaymentGatewayPort)      # [!code highlight]
+        ...
+```
+
+Проблемы:
+1. Зависимости невидимы в сигнатуре — конструктор врёт.
+2. Тесты требуют настраивать глобальный реестр.
+3. Реестр — глобальное состояние. Гонки, порядок инициализации.
+
+<Quote author="Mark Seemann" source="Dependency Injection Principles, Practices, and Patterns" year={2019}>
+Service Locator is an anti-pattern. It hides class dependencies, making it easy to violate the Dependency Inversion Principle.
+</Quote>
+
+Правильно: **явный конструктор** (`__init__(self, repo, gw, publisher)`). Дороже на 30 секунд, окупается годами.
+
+### Presenter в domain
+
+```python bad
+class Order:
+    def to_json(self) -> dict:                   # [!code highlight]
+        return {"id": self.id, "total": str(self.total)}
+```
+
+Сериализация в JSON — задача внешнего слоя. `Order` теперь знает про JSON. Захотите YAML — поменяете сущность. `to_json` — типичная утечка presenter'а в entity.
+
+Правильно: отдельный `OrderResponseSchema` (Pydantic) в `interface/http/schemas.py`. Маппинг — в контроллере.
+
+## Trade-offs
+
+| Ситуация | Стоит применять | Не стоит |
+|--|--|--|
+| Долгоживущий сервис с растущей командой | ✓ | |
+| Разные транспорты (HTTP + AMQP + gRPC) в одном сервисе | ✓ | |
+| CRUD-микросервис, 3 таблицы, никогда не меняется | | ✓ (Layered хватит) |
+| Прототип, «завтра переписывать» | | ✓ |
+| Домен с нетривиальной бизнес-логикой | ✓ | |
+| Скрипт на неделю | | ✓ |
+
+**Правило большого пальца:** если время жизни сервиса > 6 месяцев, а количество use case'ов > 5 — Clean окупается.
+
+## В твоём же коде
+
+Разбор анонимизированного микросервиса.
+
+**Позитив 1. Port через Protocol.** Все Port'ы определены как `Protocol`, реализации не наследуются. `PostgresItemRepository` удовлетворяет `ItemRepositoryPort` структурно — как и предусмотрено PEP 544.
+
+**Позитив 2. Composition root на Dishka.** `AppProvider` содержит все bindings port→adapter в одном месте. Use case запрашивает Port'ы через `__init__`. Граф зависимостей явный.
+
+**Наблюдение. Пустой `domain/`.** Формально anemic model — все объекты приходят как Pydantic-модели из RabbitMQ, обрабатываются use case'ом, отправляются дальше. Для сервиса-оркестратора без собственных бизнес-инвариантов это приемлемо. Но признак роста: как только появляется правило вроде «нельзя нормализовать больше 100 характеристик за раз», оно окажется либо в use case (быстро), либо породит domain-service (правильно).
+
+**Негатив. Transport-специфичный маппер в use case.** `_adapt_for_consumer(std_attr, raw_attr)` знает формат `matcher-service`. Это утечка контракта Interface Adapter'а в Application-слой. Симптом — статический метод, который не пользуется `self`. Разбор — см. [«Разбор реального проекта» → mapper-in-use-case](/case-study/).
+
+Полный разбор с рефакторингом — глава Repository Pattern, где мы также показываем, как эту логику выносить в `OutgoingMessageMapper`.
+
+## Дальнейшее чтение
+
+- **Robert C. Martin.** *Clean Architecture: A Craftsman's Guide to Software Structure and Design.* Prentice Hall, 2017. Части III–V — про правило зависимостей и Screaming Architecture.
+- **Robert C. Martin.** *The Clean Architecture.* Blog, 2012 — [blog.cleancoder.com](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html).
+- **Alistair Cockburn.** *Hexagonal Architecture.* 2005 — [alistair.cockburn.us](https://alistair.cockburn.us/hexagonal-architecture/).
+- **Jeffrey Palermo.** *The Onion Architecture.* Blog series, 2008–2012 — [jeffreypalermo.com](https://jeffreypalermo.com/2008/07/the-onion-architecture-part-1/).
+- **Herberto Graça.** *Explicit Architecture — DDD, Hexagonal, Onion, Clean, CQRS, ... how I put it all together.* 2017 — [herbertograca.com](https://herbertograca.com/2017/11/16/explicit-architecture-01-ddd-hexagonal-onion-clean-cqrs-how-i-put-it-all-together/).
+- **Tom Hombergs.** *Get Your Hands Dirty on Clean Architecture.* Leanpub, 2019. Java-примеры, но идеи универсальные.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Addison-Wesley, 2013. Глава 4 — про архитектуру.
+- **Mark Seemann.** *Dependency Injection Principles, Practices, and Patterns.* Manning, 2019. Критика Service Locator и вводит понятие Composition Root.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'clean-architecture',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Что такое правило зависимостей?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Все модули должны зависеть от абстракций', correct: false, explanation: 'Это DIP, но не всё правило зависимостей.' },
+          { id: 'b', label: 'Зависимости в исходном коде должны быть направлены только внутрь, от внешних слоёв к внутренним', correct: true, explanation: 'Верно. Формулировка Uncle Bob\'а.' },
+          { id: 'c', label: 'Каждый слой может зависеть от соседних', correct: false, explanation: 'Это классическая Layered Architecture, а не Clean.' },
+          { id: 'd', label: 'Классы не должны иметь больше двух зависимостей', correct: false, explanation: 'Не связано с правилом зависимостей.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Что такое Screaming Architecture?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Архитектура, где ошибки громко логируются', correct: false, explanation: 'Мимо. Это не про логи.' },
+          { id: 'b', label: 'Архитектура, где структура папок отражает бизнес-цели, а не фреймворк', correct: true, explanation: 'Верно. Формулировка Uncle Bob\'а.' },
+          { id: 'c', label: 'Архитектура для высоконагруженных систем', correct: false, explanation: 'Мимо. Не про нагрузку.' },
+          { id: 'd', label: 'Архитектура на основе event-sourcing', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Правильно ли положить SQLAlchemy Mapped-модель в качестве Entity в domain-слой?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Да, экономит код', correct: false, explanation: 'Экономия кода не оправдывает нарушения правила зависимостей.' },
+          { id: 'b', label: 'Нет, domain теперь зависит от SQLAlchemy — нарушение правила зависимостей', correct: true, explanation: 'Верно. Замена ORM или добавление второго хранилища становится болезненной.' },
+          { id: 'c', label: 'Можно, если использовать declarative-mode', correct: false, explanation: 'Detail не важен — суть в том, что domain импортирует infrastructure.' },
+          { id: 'd', label: 'Только для read-only сущностей', correct: false, explanation: 'Правило не зависит от режима доступа.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Что делает Service Locator антипаттерном?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Скрывает зависимости класса — конструктор не отражает реального контракта', correct: true, explanation: 'Верно. Это ключевая критика Seemann.' },
+          { id: 'b', label: 'Требует настраивать глобальный реестр для тестов', correct: true, explanation: 'Верно. Тесты усложняются.' },
+          { id: 'c', label: 'Работает медленнее DI-контейнера', correct: false, explanation: 'Производительность не главная проблема.' },
+          { id: 'd', label: 'Использует глобальное состояние, что приводит к гонкам и хрупкому порядку инициализации', correct: true, explanation: 'Верно. Глобальное состояние — источник трудноуловимых багов.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'В каком случае Clean Architecture НЕ окупается?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Долгоживущий сервис с командой из 10 человек', correct: false, explanation: 'Как раз тот случай, где окупается.' },
+          { id: 'b', label: 'Сервис, использующий одновременно HTTP и AMQP', correct: false, explanation: 'Разные транспорты — сильный аргумент за Clean.' },
+          { id: 'c', label: 'Прототип на неделю, который заранее известно, что будет выброшен', correct: true, explanation: 'Верно. Overhead не окупается на коротких горизонтах.' },
+          { id: 'd', label: 'Микросервис с нетривиальными бизнес-правилами', correct: false, explanation: 'Тоже подходит.' },
+        ],
+      },
+    ],
+  }}
+/>

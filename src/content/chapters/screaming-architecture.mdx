@@ -1,0 +1,29 @@
+---
+title: 'Screaming Architecture и файловая структура'
+order: 7
+level: 2
+status: draft
+description: 'Структура папок должна кричать о бизнесе, а не о фреймворке. Vertical Slice, feature folders, package-by-feature vs package-by-layer.'
+tldr:
+  - 'Первое, что видит новый разработчик — папки. Они должны рассказывать о бизнесе.'
+  - 'Package-by-feature (orders/, payments/) — обычно лучше package-by-layer (controllers/, services/).'
+  - 'Vertical Slice Architecture (Jimmy Bogard) — крайняя форма feature-orientation.'
+  - 'Комбинирование layered внутри feature — жизненный компромисс.'
+sources:
+  - martin-screaming-architecture
+  - bogard-vertical-slice
+  - martin-clean-architecture
+tags: [screaming, folders, vertical-slice]
+---
+
+## В разработке
+
+Готова к волне 2.
+
+Темы:
+
+- Uncle Bob Blog 2011 — оригинальная формулировка.
+- Package-by-layer vs package-by-feature на реальных примерах.
+- Vertical Slice Architecture (Jimmy Bogard) — плюсы и минусы.
+- Модульный монолит: feature folders как границы модулей.
+- Практика: рефакторинг папок в существующем FastAPI-сервисе.

@@ -1,0 +1,115 @@
+---
+type CalloutKind = 'info' | 'insight' | 'warning' | 'pitfall' | 'quote';
+
+interface Props {
+  kind?: CalloutKind;
+  title?: string;
+}
+
+const { kind = 'info', title } = Astro.props;
+
+const glyph: Record<CalloutKind, string> = {
+  info: '▸',
+  insight: '★',
+  warning: '△',
+  pitfall: '✕',
+  quote: '❝',
+};
+
+const label: Record<CalloutKind, string> = {
+  info: 'Заметка',
+  insight: 'Инсайт',
+  warning: 'Внимание',
+  pitfall: 'Антипаттерн',
+  quote: 'Цитата',
+};
+---
+
+<aside class:list={['callout', `callout--${kind}`]}>
+  <div class="callout__label">
+    <span class="callout__glyph" aria-hidden="true">{glyph[kind]}</span>
+    <span class="mono">{title ?? label[kind]}</span>
+  </div>
+  <div class="callout__body">
+    <slot />
+  </div>
+</aside>
+
+<style>
+  .callout {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    margin: var(--space-5) 0;
+  }
+
+  .callout--info {
+    border-left-color: var(--text-muted);
+  }
+
+  .callout--insight {
+    border-left-color: var(--accent);
+    background: var(--accent-fade);
+  }
+
+  .callout--warning {
+    border-left-color: var(--warning);
+    background: var(--warning-muted);
+  }
+
+  .callout--pitfall {
+    border-left-color: var(--danger);
+    background: var(--danger-muted);
+  }
+
+  .callout--quote {
+    background: var(--bg-elevated);
+    border-left-color: var(--accent);
+  }
+
+  .callout__label {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    color: var(--text-secondary);
+    min-width: 5.5rem;
+  }
+
+  .callout__glyph {
+    font-size: 1.15rem;
+    line-height: 1;
+    color: var(--text-primary);
+  }
+
+  .callout--pitfall .callout__glyph {
+    color: var(--danger);
+  }
+
+  .callout--insight .callout__glyph,
+  .callout--quote .callout__glyph {
+    color: var(--accent);
+  }
+
+  .callout--warning .callout__glyph {
+    color: var(--warning);
+  }
+
+  .callout__body :global(> * + *) {
+    margin-top: var(--space-3);
+  }
+
+  .callout__body :global(p) {
+    font-size: var(--text-md);
+    line-height: var(--leading-normal);
+    color: var(--text-primary);
+  }
+</style>

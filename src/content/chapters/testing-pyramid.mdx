@@ -1,0 +1,31 @@
+---
+title: 'Тестирование: пирамида и тестовые двойники'
+order: 23
+level: 7
+status: draft
+description: 'Unit, integration, contract, e2e. Mock vs Stub vs Fake vs Spy. Лондонская vs классическая школа.'
+tldr:
+  - 'Пирамида: много unit, меньше integration, минимум e2e — до сих пор актуально.'
+  - 'Mock vs Stub vs Fake — не синонимы. Meszaros их разделил.'
+  - 'Лондонская школа (Freeman & Pryce): mock everything. Классическая (Beck, Khorikov): mock только outside boundaries.'
+  - 'Contract tests заменяют «горизонтальный» integration в микросервисах.'
+sources:
+  - khorikov-unit-testing
+  - meszaros-xunit
+  - freeman-pryce-goos
+  - pact-io
+tags: [testing, mocks, unit-tests, integration-tests]
+---
+
+## В разработке
+
+Готова к волне 7.
+
+Темы:
+
+- Классическая пирамида и её вариации (trophy, honeycomb).
+- Test doubles (Meszaros): dummy, stub, spy, mock, fake.
+- Лондонская vs классическая школа: разница в целях mock'ов.
+- Что мокировать, что не мокировать — правила Khorikov.
+- Contract testing (Pact) для микросервисов.
+- Тесты архитектурных правил (archunit-подобные).

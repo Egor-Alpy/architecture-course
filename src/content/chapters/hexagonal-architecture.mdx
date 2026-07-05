@@ -1,0 +1,30 @@
+---
+title: 'Hexagonal (Ports & Adapters)'
+order: 4
+level: 2
+status: draft
+description: 'Cockburn (2005) и оригинальная формулировка. Primary/secondary ports, adapters, изоляция core.'
+tldr:
+  - 'Hexagonal — до Clean, до Onion. Оригинальная формулировка «изолировать бизнес от technology».'
+  - 'Primary port — то, что использует core (входы). Secondary port — то, что core использует (выходы).'
+  - 'Гексагон в названии условен. Значение имеет только чёткое разделение между core и adapters.'
+  - 'Хорошо работает с DDD tactical: bounded context ~ hexagon.'
+sources:
+  - cockburn-hexagonal
+  - graca-explicit-architecture
+  - vernon-implementing-ddd
+tags: [hexagonal, ports-adapters, cockburn]
+---
+
+## В разработке
+
+Готова к волне 2.
+
+Темы:
+
+- Оригинальная статья Cockburn 2005 и её мотивация.
+- Primary (driving) vs secondary (driven) ports — разница часто теряется.
+- Адаптер как «переводчик» между внешним миром и Port.
+- Практика: Port как Python `Protocol`, adapter — конкретная реализация.
+- Как выглядит папочная структура Hexagonal-сервиса.
+- Часто задаваемые вопросы: где живёт domain? как строить composition root? где DTO?

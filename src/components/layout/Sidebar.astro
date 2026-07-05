@@ -1,0 +1,155 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { LEVELS } from '../../consts';
+import { groupByLevel, chapterHref } from '../../lib/nav';
+
+interface Props {
+  chapters: CollectionEntry<'chapters'>[];
+  currentSlug?: string;
+}
+
+const { chapters, currentSlug } = Astro.props;
+const grouped = groupByLevel(chapters);
+---
+
+<nav class="sidebar" aria-label="Оглавление курса">
+  <p class="eyebrow sidebar__title">Курс · 25 глав</p>
+  {
+    LEVELS.map((level) => {
+      const list = grouped.get(level.id) ?? [];
+      if (list.length === 0) return null;
+      return (
+        <section class="sidebar__section">
+          <div class="sidebar__level">
+            <span class="mono sidebar__level-id">{String(level.id).padStart(2, '0')}</span>
+            <span class="sidebar__level-title">{level.title}</span>
+          </div>
+          <ul class="sidebar__list">
+            {list.map((ch) => {
+              const isCurrent = ch.id === currentSlug;
+              const isDraft = ch.data.status !== 'published';
+              return (
+                <li>
+                  <a
+                    href={chapterHref(ch.id)}
+                    class:list={[
+                      'sidebar__link',
+                      { 'is-current': isCurrent, 'is-draft': isDraft },
+                    ]}
+                    aria-current={isCurrent ? 'page' : undefined}
+                  >
+                    <span class="sidebar__order mono">
+                      {String(ch.data.order).padStart(2, '0')}
+                    </span>
+                    <span class="sidebar__label">{ch.data.title}</span>
+                    {isDraft && <span class="sidebar__badge mono">draft</span>}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      );
+    })
+  }
+</nav>
+
+<style>
+  .sidebar {
+    font-size: var(--text-sm);
+    padding-right: var(--space-3);
+  }
+
+  .sidebar__title {
+    margin-bottom: var(--space-5);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .sidebar__section + .sidebar__section {
+    margin-top: var(--space-5);
+  }
+
+  .sidebar__level {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+  }
+
+  .sidebar__level-id {
+    color: var(--accent);
+    font-size: var(--text-xs);
+  }
+
+  .sidebar__level-title {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .sidebar__list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    border-left: 1px solid var(--border-subtle);
+    padding-left: var(--space-3);
+  }
+
+  .sidebar__link {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-2);
+    margin-left: calc(-1 * var(--space-3));
+    padding-left: var(--space-3);
+    color: var(--text-secondary);
+    text-decoration: none;
+    border-left: 2px solid transparent;
+    transition: all var(--duration-fast) var(--ease-out);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+  }
+
+  .sidebar__link:hover {
+    color: var(--text-primary);
+    text-decoration: none;
+    border-left-color: var(--border-strong);
+  }
+
+  .sidebar__link.is-current {
+    color: var(--text-primary);
+    border-left-color: var(--accent);
+    background: var(--accent-fade);
+  }
+
+  .sidebar__link.is-draft {
+    opacity: 0.6;
+  }
+
+  .sidebar__order {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    min-width: 1.7em;
+  }
+
+  .sidebar__link.is-current .sidebar__order {
+    color: var(--accent);
+  }
+
+  .sidebar__label {
+    flex: 1;
+  }
+
+  .sidebar__badge {
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    color: var(--text-muted);
+    padding: 0.1em 0.4em;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+  }
+</style>

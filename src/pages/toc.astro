@@ -1,0 +1,353 @@
+---
+import PageLayout from '../layouts/PageLayout.astro';
+import { getCollection } from 'astro:content';
+import { LEVELS } from '../consts';
+import { groupByLevel, chapterHref } from '../lib/nav';
+
+const chapters = await getCollection('chapters');
+const grouped = groupByLevel(chapters);
+---
+
+<PageLayout
+  title="Оглавление"
+  description="Полное оглавление курса по 7 уровням прогрессии — 25 глав."
+  eyebrow="Курс"
+  heading="Оглавление"
+  lead="7 уровней прогрессии, 25 глав. Отмечайте прочитанное — прогресс сохраняется локально."
+>
+  <div class="toc-actions">
+    <button type="button" class="btn-filter is-active" data-filter="all">Все</button>
+    <button type="button" class="btn-filter" data-filter="published">Доступные</button>
+    <button type="button" class="btn-filter" data-filter="unread">Непрочитанные</button>
+    <button type="button" class="btn-filter" data-filter="read">Прочитанные</button>
+  </div>
+
+  <div class="progress">
+    <div class="progress__bar">
+      <div class="progress__fill" data-progress-fill></div>
+    </div>
+    <div class="progress__stats mono">
+      <span data-progress-read>0</span>
+      <span class="muted">из</span>
+      <span>{chapters.length}</span>
+      <span class="muted">прочитано</span>
+    </div>
+  </div>
+
+  {LEVELS.map((level) => {
+    const list = grouped.get(level.id) ?? [];
+    if (list.length === 0) return null;
+    return (
+      <section class="level-section">
+        <header class="level-section__head">
+          <div class="level-section__meta">
+            <span class="mono accent level-section__id">
+              {String(level.id).padStart(2, '0')}
+            </span>
+            <div>
+              <h2 class="level-section__title">{level.title}</h2>
+              <p class="level-section__subtitle muted">{level.subtitle}</p>
+            </div>
+          </div>
+        </header>
+        <ul class="chapter-list">
+          {list.map((ch) => (
+            <li class="chapter-item" data-chapter={ch.id} data-status={ch.data.status}>
+              <label class="chapter-check">
+                <input type="checkbox" class="chapter-check__input" data-chapter-check={ch.id} />
+                <span class="chapter-check__box" aria-hidden="true"></span>
+              </label>
+              <a href={chapterHref(ch.id)} class="chapter-link">
+                <span class="chapter-link__order mono">
+                  {String(ch.data.order).padStart(2, '0')}
+                </span>
+                <span class="chapter-link__body">
+                  <span class="chapter-link__title">{ch.data.title}</span>
+                  <span class="chapter-link__desc muted">{ch.data.description}</span>
+                </span>
+                {ch.data.status !== 'published' && (
+                  <span class="chapter-link__badge mono">draft</span>
+                )}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  })}
+</PageLayout>
+
+<script>
+  const KEY = 'ac:read-chapters';
+  const load = (): Set<string> => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(KEY) ?? '[]'));
+    } catch {
+      return new Set();
+    }
+  };
+  const save = (s: Set<string>) => {
+    localStorage.setItem(KEY, JSON.stringify([...s]));
+  };
+
+  const all = document.querySelectorAll<HTMLElement>('.chapter-item');
+  const readEl = document.querySelector<HTMLElement>('[data-progress-read]');
+  const fillEl = document.querySelector<HTMLElement>('[data-progress-fill]');
+
+  const syncProgress = () => {
+    const set = load();
+    all.forEach((el) => {
+      const slug = el.dataset.chapter!;
+      const checked = set.has(slug);
+      el.classList.toggle('is-read', checked);
+      const inp = el.querySelector<HTMLInputElement>('.chapter-check__input');
+      if (inp) inp.checked = checked;
+    });
+    if (readEl) readEl.textContent = String(set.size);
+    if (fillEl) fillEl.style.width = `${(set.size / all.length) * 100}%`;
+  };
+
+  document.querySelectorAll<HTMLInputElement>('[data-chapter-check]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const slug = cb.dataset.chapterCheck!;
+      const set = load();
+      if (cb.checked) set.add(slug); else set.delete(slug);
+      save(set);
+      syncProgress();
+    });
+  });
+
+  const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
+  filters.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      filters.forEach((b) => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      const filter = btn.dataset.filter!;
+      const set = load();
+      all.forEach((el) => {
+        const slug = el.dataset.chapter!;
+        const status = el.dataset.status!;
+        const isRead = set.has(slug);
+        let show = true;
+        if (filter === 'published') show = status === 'published';
+        if (filter === 'read') show = isRead;
+        if (filter === 'unread') show = !isRead;
+        el.style.display = show ? '' : 'none';
+      });
+    });
+  });
+
+  syncProgress();
+</script>
+
+<style>
+  .toc-actions {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    margin-bottom: var(--space-5);
+  }
+
+  .btn-filter {
+    padding: var(--space-2) var(--space-4);
+    background: transparent;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    cursor: pointer;
+    transition: all var(--duration-fast);
+  }
+
+  .btn-filter:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  .btn-filter.is-active {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-fade);
+  }
+
+  .progress {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    margin-bottom: var(--space-7);
+    padding: var(--space-4);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  .progress__bar {
+    flex: 1;
+    height: 4px;
+    background: var(--bg-canvas);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .progress__fill {
+    height: 100%;
+    background: var(--accent);
+    width: 0%;
+    transition: width var(--duration-normal) var(--ease-out);
+  }
+
+  .progress__stats {
+    font-size: var(--text-sm);
+    display: flex;
+    gap: var(--space-1);
+    align-items: baseline;
+  }
+
+  .level-section {
+    margin-bottom: var(--space-7);
+  }
+
+  .level-section__head {
+    margin-bottom: var(--space-4);
+  }
+
+  .level-section__meta {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-4);
+  }
+
+  .level-section__id {
+    font-size: var(--text-3xl);
+    line-height: 1;
+  }
+
+  .level-section__title {
+    font-family: var(--font-display);
+    font-size: var(--text-2xl);
+    line-height: 1.15;
+  }
+
+  .level-section__subtitle {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    margin-top: var(--space-1);
+  }
+
+  .chapter-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    list-style: none;
+    padding-left: 0;
+  }
+
+  .chapter-item {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border-subtle);
+    align-items: center;
+    transition: opacity var(--duration-fast);
+  }
+
+  .chapter-item.is-read {
+    opacity: 0.6;
+  }
+
+  .chapter-check__input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .chapter-check {
+    cursor: pointer;
+    padding: var(--space-2);
+    display: inline-flex;
+  }
+
+  .chapter-check__box {
+    width: 16px;
+    height: 16px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 2px;
+    display: inline-block;
+    position: relative;
+    transition: all var(--duration-fast);
+  }
+
+  .chapter-check__input:checked + .chapter-check__box {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .chapter-check__input:checked + .chapter-check__box::after {
+    content: '✓';
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--text-on-accent);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .chapter-link {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: var(--space-3);
+    align-items: baseline;
+    color: var(--text-primary);
+    text-decoration: none;
+    padding: var(--space-2) 0;
+  }
+
+  .chapter-link:hover {
+    text-decoration: none;
+  }
+
+  .chapter-link__order {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+    min-width: 2em;
+  }
+
+  .chapter-link__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .chapter-link__title {
+    font-family: var(--font-display);
+    font-size: var(--text-md);
+    color: var(--text-primary);
+  }
+
+  .chapter-link:hover .chapter-link__title {
+    color: var(--accent);
+  }
+
+  .chapter-link__desc {
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+
+  .chapter-link__badge {
+    font-size: 0.65rem;
+    color: var(--text-muted);
+    padding: 0.15em 0.5em;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+  }
+</style>

@@ -1,0 +1,74 @@
+---
+import { getCollection, render } from 'astro:content';
+import PageLayout from '../../layouts/PageLayout.astro';
+
+export async function getStaticPaths() {
+  const terms = await getCollection('glossary');
+  return terms.map((t) => ({
+    params: { slug: t.id },
+    props: { term: t },
+  }));
+}
+
+const { term } = Astro.props;
+const { Content } = await render(term);
+---
+
+<PageLayout
+  title={term.data.term}
+  description={term.data.short}
+  eyebrow="Глоссарий"
+  heading={term.data.term}
+  lead={term.data.short}
+>
+  <article class="term-body prose">
+    <Content />
+  </article>
+
+  {term.data.aliases.length > 0 && (
+    <section class="term-meta">
+      <p class="eyebrow">Синонимы</p>
+      <div class="cluster">
+        {term.data.aliases.map((a) => <span class="tag mono">{a}</span>)}
+      </div>
+    </section>
+  )}
+
+  {term.data.also_see.length > 0 && (
+    <section class="term-meta">
+      <p class="eyebrow">Не путать с</p>
+      <div class="cluster">
+        {term.data.also_see.map((s) => (
+          <a href={`/glossary/${s}/`} class="tag mono">{s}</a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <p class="term-back">
+    <a href="/glossary/" class="mono">← ко всему глоссарию</a>
+  </p>
+</PageLayout>
+
+<style>
+  .term-body {
+    margin-block: var(--space-5);
+    max-width: 68ch;
+  }
+
+  .term-meta {
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .term-meta .eyebrow {
+    margin-bottom: var(--space-2);
+  }
+
+  .term-back {
+    margin-top: var(--space-6);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+  }
+</style>

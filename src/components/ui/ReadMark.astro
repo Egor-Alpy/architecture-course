@@ -1,0 +1,103 @@
+---
+interface Props {
+  slug: string;
+}
+
+const { slug } = Astro.props;
+---
+
+<button class="read-mark" type="button" data-read-mark data-slug={slug}>
+  <span class="read-mark__box" aria-hidden="true"></span>
+  <span class="read-mark__label mono">отметить прочитанным</span>
+</button>
+
+<script>
+  const KEY = 'ac:read-chapters';
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-read-mark]');
+
+  const load = (): Set<string> => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(KEY) ?? '[]'));
+    } catch {
+      return new Set();
+    }
+  };
+
+  const save = (s: Set<string>) => {
+    localStorage.setItem(KEY, JSON.stringify([...s]));
+  };
+
+  const sync = (btn: HTMLButtonElement) => {
+    const slug = btn.dataset.slug!;
+    const set = load();
+    const marked = set.has(slug);
+    btn.classList.toggle('is-marked', marked);
+    const label = btn.querySelector('.read-mark__label');
+    if (label) label.textContent = marked ? 'прочитано' : 'отметить прочитанным';
+  };
+
+  buttons.forEach((btn) => {
+    sync(btn);
+    btn.addEventListener('click', () => {
+      const slug = btn.dataset.slug!;
+      const set = load();
+      if (set.has(slug)) set.delete(slug);
+      else set.add(slug);
+      save(set);
+      sync(btn);
+    });
+  });
+</script>
+
+<style>
+  .read-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all var(--duration-fast);
+    align-self: flex-start;
+  }
+
+  .read-mark:hover {
+    border-color: var(--accent);
+  }
+
+  .read-mark__box {
+    width: 14px;
+    height: 14px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 2px;
+    display: inline-block;
+    position: relative;
+    transition: all var(--duration-fast);
+  }
+
+  .read-mark.is-marked .read-mark__box {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .read-mark.is-marked .read-mark__box::after {
+    content: '✓';
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--text-on-accent);
+    font-size: 11px;
+    line-height: 1;
+    font-weight: 700;
+  }
+
+  .read-mark__label {
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+  }
+</style>

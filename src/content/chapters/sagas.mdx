@@ -1,0 +1,30 @@
+---
+title: 'Sagas: распределённые транзакции'
+order: 19
+level: 5
+status: draft
+description: 'Orchestration vs Choreography. Compensating actions. Как декомпозировать «долгую бизнес-операцию».'
+tldr:
+  - 'Saga — длинная транзакция, разбитая на локальные + compensating actions.'
+  - 'Orchestration: центральный координатор запускает шаги. Проще отлаживать.'
+  - 'Choreography: каждый сервис слушает события и реагирует. Слабее связаны, сложнее визуализировать.'
+  - 'Compensating actions ≠ rollback. Они делают семантически обратное, не физически.'
+sources:
+  - richardson-microservices
+  - garcia-molina-sagas
+  - dahan-sagas
+tags: [saga, orchestration, choreography, compensation]
+---
+
+## В разработке
+
+Готова к волне 5.
+
+Темы:
+
+- Оригинальная работа Garcia-Molina & Salem (1987).
+- Orchestration: state machine, central coordinator.
+- Choreography: события как триггеры.
+- Compensating actions: как проектировать «обратные» операции.
+- Timeouts и recovery.
+- Пример: PlaceOrder saga (Reserve inventory → Charge payment → Ship → на failure компенсации).

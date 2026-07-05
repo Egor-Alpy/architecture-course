@@ -1,0 +1,28 @@
+---
+title: 'Onion Architecture'
+order: 5
+level: 2
+status: draft
+description: 'Palermo (2008): концентрические слои с domain в центре. Отличия от Hexagonal и Clean.'
+tldr:
+  - 'Onion акцентирует domain-model как центр, всё остальное — периферия.'
+  - 'Хорошо ложится на DDD tactical: entities, VO, aggregates внутри, application services снаружи.'
+  - 'Формально отличается от Hexagonal, но на практике часто неразличима.'
+  - 'Ключевое правило одно — то же, что у Clean: зависимости внутрь.'
+sources:
+  - palermo-onion
+  - graca-explicit-architecture
+tags: [onion, palermo]
+---
+
+## В разработке
+
+Готова к волне 2.
+
+Темы:
+
+- Оригинальная серия постов Palermo (2008–2012).
+- Три слоя: Domain Model → Domain Services → Application Services.
+- Инфраструктура — самый внешний слой, знает про всех, все не знают про неё.
+- Разница с Hexagonal — в том, как объясняется структура (слои vs. ports).
+- Как выглядит в Python-проекте.

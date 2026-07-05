@@ -1,0 +1,30 @@
+---
+title: 'Cross-cutting: logging, tracing, retries'
+order: 24
+level: 7
+status: draft
+description: 'Где живёт логгирование. Structured logs. Distributed tracing. Timeout, retry, circuit breaker.'
+tldr:
+  - 'Логгирование, метрики, трейсинг — cross-cutting concerns. Не должны загрязнять domain.'
+  - 'Structured logs (JSON) — must для агрегации в проде.'
+  - 'Distributed tracing (OpenTelemetry) — единственный способ понять микросервисный поток.'
+  - 'Retry без backoff и jitter создаёт thundering herd. Circuit breaker защищает downstream.'
+sources:
+  - martin-clean-code
+  - google-sre
+  - kleppmann-ddia
+tags: [logging, tracing, retry, circuit-breaker, observability]
+---
+
+## В разработке
+
+Готова к волне 7.
+
+Темы:
+
+- Structured logs с contextvars.
+- OpenTelemetry: traces, spans, context propagation.
+- Retry patterns: exponential backoff, jitter, deadline.
+- Circuit breaker: half-open state, hystrix vs resilience4j vs stamina.
+- Timeouts — самое забываемое.
+- Как не превратить логи в core dependency: injected logger, не global.

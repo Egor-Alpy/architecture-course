@@ -1,0 +1,30 @@
+---
+title: 'Layered Architecture'
+order: 3
+level: 2
+status: draft
+description: 'Классическая трёхслойка (Presentation / Business Logic / Data Access) и её проблемы. Почему выросли Hexagonal, Onion и Clean.'
+tldr:
+  - 'Layered — самая распространённая архитектура. Не «плохая», а с явными ограничениями.'
+  - 'Проблемы возникают, когда слои начинают знать про соседей: BLL зависит от DAL, а DAL — от конкретной БД.'
+  - 'Часто вырождается в Anemic Domain Model + процедурный код в сервисах.'
+  - 'Hexagonal и Clean решают именно проблемы Layered — важно понять, что именно решают.'
+sources:
+  - fowler-poeaa
+  - martin-clean-architecture
+  - graca-explicit-architecture
+tags: [layered, n-tier, history]
+---
+
+## В разработке
+
+Готова к волне 2.
+
+Планируемые темы:
+
+- Классическая 3-слойка и её вариации (Presentation / Business / Data).
+- Что было хорошо: разделение обязанностей, специализация команд по слоям.
+- Что пошло не так: transitive coupling (Presentation через Business знает про DAL), Anemic domain.
+- «Смешанные слои»: DTO из Presentation протекают в Business, ORM-модели из DAL — тоже.
+- Почему Layered остался в enterprise и когда это оправдано.
+- Как отличить «правильно применённый Layered» от «Big Ball of Mud с папками».

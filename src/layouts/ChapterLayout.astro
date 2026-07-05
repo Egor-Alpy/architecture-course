@@ -1,0 +1,166 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import Sidebar from '../components/layout/Sidebar.astro';
+import TableOfContents from '../components/layout/TableOfContents.astro';
+import ChapterNav from '../components/layout/ChapterNav.astro';
+import ReadMark from '../components/ui/ReadMark.astro';
+import type { MarkdownHeading } from 'astro';
+import type { CollectionEntry } from 'astro:content';
+import { formatReadingTime } from '../lib/reading-time';
+import { LEVELS } from '../consts';
+
+interface Props {
+  chapter: CollectionEntry<'chapters'>;
+  chapters: CollectionEntry<'chapters'>[];
+  headings: MarkdownHeading[];
+  readingTime: number;
+  prev: CollectionEntry<'chapters'> | null;
+  next: CollectionEntry<'chapters'> | null;
+}
+
+const { chapter, chapters, headings, readingTime, prev, next } = Astro.props;
+const level = LEVELS.find((l) => l.id === chapter.data.level);
+const orderStr = String(chapter.data.order).padStart(2, '0');
+---
+
+<BaseLayout title={chapter.data.title} description={chapter.data.description}>
+  <div class="chapter-shell">
+    <aside class="chapter-shell__sidebar">
+      <Sidebar chapters={chapters} currentSlug={chapter.id} />
+    </aside>
+
+    <article class="chapter-shell__content prose">
+      <header class="chapter-header stack">
+        <div class="chapter-header__meta cluster">
+          <span class="tag mono">Уровень {chapter.data.level} · {level?.title}</span>
+          <span class="tag mono">Глава {orderStr}</span>
+          <span class="muted mono">{formatReadingTime(readingTime)}</span>
+          {chapter.data.status !== 'published' && (
+            <span class="tag tag--danger">В разработке</span>
+          )}
+        </div>
+        <h1 class="chapter-header__title">{chapter.data.title}</h1>
+        <p class="chapter-header__lead">{chapter.data.description}</p>
+        <div class="chapter-header__tldr">
+          <p class="eyebrow">TL;DR</p>
+          <ul>
+            {chapter.data.tldr.map((line) => <li>{line}</li>)}
+          </ul>
+        </div>
+        <ReadMark slug={chapter.id} />
+      </header>
+
+      <slot />
+
+      <ChapterNav prev={prev} next={next} />
+    </article>
+
+    <aside class="chapter-shell__toc">
+      <TableOfContents headings={headings} />
+    </aside>
+  </div>
+</BaseLayout>
+
+<style>
+  .chapter-shell {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+    width: min(100% - var(--space-6), var(--page-max));
+    margin-inline: auto;
+    padding-block: var(--space-6);
+  }
+
+  @media (min-width: 900px) {
+    .chapter-shell {
+      grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+      gap: var(--space-7);
+    }
+
+    .chapter-shell__toc {
+      display: none;
+    }
+  }
+
+  @media (min-width: 1200px) {
+    .chapter-shell {
+      grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--toc-width);
+    }
+
+    .chapter-shell__toc {
+      display: block;
+    }
+  }
+
+  .chapter-shell__sidebar {
+    position: sticky;
+    top: calc(var(--header-height) + var(--space-4));
+    height: fit-content;
+    max-height: calc(100vh - var(--header-height) - var(--space-6));
+    overflow-y: auto;
+  }
+
+  .chapter-shell__toc {
+    position: sticky;
+    top: calc(var(--header-height) + var(--space-4));
+    height: fit-content;
+    max-height: calc(100vh - var(--header-height) - var(--space-6));
+    overflow-y: auto;
+  }
+
+  .chapter-shell__content {
+    max-width: min(100%, 72ch);
+  }
+
+  .chapter-header {
+    margin-bottom: var(--space-7);
+    padding-bottom: var(--space-6);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .chapter-header__title {
+    font-size: var(--text-4xl);
+    font-family: var(--font-display);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  .chapter-header__lead {
+    font-size: var(--text-lg);
+    color: var(--text-secondary);
+    max-width: 60ch;
+    line-height: var(--leading-snug);
+  }
+
+  .chapter-header__tldr {
+    padding: var(--space-4) var(--space-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  .chapter-header__tldr .eyebrow {
+    margin-bottom: var(--space-3);
+    color: var(--accent);
+  }
+
+  .chapter-header__tldr ul {
+    list-style: none;
+    padding-left: 0;
+  }
+
+  .chapter-header__tldr li {
+    position: relative;
+    padding-left: var(--space-4);
+    margin-top: var(--space-2);
+    font-size: var(--text-md);
+    line-height: var(--leading-snug);
+  }
+
+  .chapter-header__tldr li::before {
+    content: '›';
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+    font-family: var(--font-mono);
+  }
+</style>

@@ -1,0 +1,66 @@
+---
+---
+
+<button
+  class="theme-toggle"
+  type="button"
+  aria-label="Переключить тему"
+  data-theme-toggle
+>
+  <span class="theme-toggle__label mono" data-theme-label>dark</span>
+</button>
+
+<script>
+  const btn = document.querySelector<HTMLButtonElement>('[data-theme-toggle]');
+  const label = document.querySelector<HTMLSpanElement>('[data-theme-label]');
+
+  const sync = () => {
+    const current = document.documentElement.getAttribute('data-theme') ?? 'dark';
+    if (label) label.textContent = current;
+  };
+  sync();
+
+  btn?.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme') ?? 'dark';
+    const next = current === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      localStorage.setItem('ac:theme', next);
+    } catch {
+      // ignore
+    }
+    sync();
+  });
+</script>
+
+<style>
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    transition: all var(--duration-fast) var(--ease-out);
+  }
+
+  .theme-toggle:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .theme-toggle__label::before {
+    content: '[ ';
+    color: var(--text-muted);
+  }
+
+  .theme-toggle__label::after {
+    content: ' ]';
+    color: var(--text-muted);
+  }
+</style>

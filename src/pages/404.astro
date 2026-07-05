@@ -1,0 +1,90 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="404 · страница не найдена">
+  <div class="notfound container">
+    <p class="notfound__code mono">404</p>
+    <h1 class="notfound__title">Страницы не существует</h1>
+    <p class="notfound__lead">
+      Возможно, URL устарел, глава ещё не написана, или произошла опечатка.
+    </p>
+    <div class="notfound__actions">
+      <a href="/" class="btn btn--primary">На главную</a>
+      <a href="/toc/" class="btn btn--ghost">Оглавление курса</a>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .notfound {
+    padding-block: var(--space-10);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-4);
+  }
+
+  .notfound__code {
+    font-size: 6rem;
+    line-height: 1;
+    color: var(--accent);
+    letter-spacing: -0.03em;
+  }
+
+  .notfound__title {
+    font-family: var(--font-display);
+    font-size: var(--text-3xl);
+  }
+
+  .notfound__lead {
+    color: var(--text-secondary);
+    max-width: 40ch;
+  }
+
+  .notfound__actions {
+    display: flex;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-top: var(--space-4);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-3) var(--space-5);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    text-decoration: none;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    transition: all var(--duration-fast);
+  }
+
+  .btn--primary {
+    background: var(--accent);
+    color: var(--text-on-accent);
+    border-color: var(--accent);
+  }
+
+  .btn--primary:hover {
+    background: var(--accent-strong);
+    text-decoration: none;
+  }
+
+  .btn--ghost {
+    background: transparent;
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  .btn--ghost:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    text-decoration: none;
+  }
+</style>

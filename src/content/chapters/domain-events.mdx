@@ -1,0 +1,30 @@
+---
+title: 'Domain Events'
+order: 10
+level: 3
+status: draft
+description: 'События как first-class citizens в domain: моделирование, публикация, транзакционность.'
+tldr:
+  - 'Domain Event — факт, произошедший в прошлом. Именуется в прошедшем времени: OrderPlaced.'
+  - 'Собираются внутри aggregate, публикуются после сохранения (через Outbox или integration events).'
+  - 'Domain events (внутри контекста) отличаются от integration events (между контекстами).'
+  - 'Event-driven ≠ Event Sourcing. Первое — про интеграцию, второе — про хранение.'
+sources:
+  - evans-ddd
+  - vernon-implementing-ddd
+  - fowler-domain-event
+tags: [ddd, events, domain-events]
+---
+
+## В разработке
+
+Готова к волне 3.
+
+Темы:
+
+- Что такое domain event и чем он отличается от integration event.
+- Как aggregate «собирает» события внутри (pull_events pattern).
+- Публикация после commit: Outbox pattern.
+- Идемпотентность обработчиков.
+- Именование: в прошедшем времени.
+- Разница с CQRS (события — часть write side).

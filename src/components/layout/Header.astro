@@ -1,0 +1,152 @@
+---
+import ThemeToggle from './ThemeToggle.astro';
+import { SITE_TITLE } from '../../consts';
+
+const pathname = Astro.url.pathname;
+
+const nav = [
+  { href: '/toc/', label: 'Оглавление' },
+  { href: '/glossary/', label: 'Глоссарий' },
+  { href: '/library/', label: 'Библиотека' },
+  { href: '/case-study/', label: 'Разбор' },
+  { href: '/about/', label: 'О курсе' },
+];
+
+const isActive = (href: string) =>
+  href === '/' ? pathname === '/' : pathname.startsWith(href);
+---
+
+<header class="site-header">
+  <div class="site-header__inner container">
+    <a href="/" class="site-header__brand" aria-label={SITE_TITLE}>
+      <span class="site-header__mark" aria-hidden="true">▸</span>
+      <span class="site-header__title">
+        <span class="mono site-header__title-line1">architecture/</span>
+        <span class="mono site-header__title-line2">course.ru</span>
+      </span>
+    </a>
+
+    <nav class="site-header__nav" aria-label="Основная навигация">
+      {nav.map((item) => (
+        <a
+          href={item.href}
+          class:list={['site-header__link', { 'is-active': isActive(item.href) }]}
+        >
+          {item.label}
+        </a>
+      ))}
+    </nav>
+
+    <div class="site-header__actions">
+      <ThemeToggle />
+    </div>
+  </div>
+</header>
+
+<style>
+  .site-header {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    height: var(--header-height);
+    background: var(--bg-overlay);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .site-header__inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 100%;
+    gap: var(--space-5);
+  }
+
+  .site-header__brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    text-decoration: none;
+    color: var(--text-primary);
+  }
+
+  .site-header__brand:hover {
+    text-decoration: none;
+  }
+
+  .site-header__mark {
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 1.25rem;
+    animation: blink 1.6s var(--ease-in-out) infinite;
+  }
+
+  @keyframes blink {
+    0%, 60%, 100% { opacity: 1; }
+    75% { opacity: 0.3; }
+  }
+
+  .site-header__title {
+    display: inline-flex;
+    flex-direction: column;
+    font-size: var(--text-sm);
+    line-height: 1.1;
+  }
+
+  .site-header__title-line1 {
+    color: var(--text-secondary);
+  }
+
+  .site-header__title-line2 {
+    color: var(--text-primary);
+  }
+
+  .site-header__nav {
+    display: none;
+    gap: var(--space-5);
+    flex: 1;
+    justify-content: center;
+  }
+
+  @media (min-width: 800px) {
+    .site-header__nav {
+      display: flex;
+    }
+  }
+
+  .site-header__link {
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    text-decoration: none;
+    padding: var(--space-2) 0;
+    position: relative;
+    transition: color var(--duration-fast) var(--ease-out);
+  }
+
+  .site-header__link:hover {
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+
+  .site-header__link.is-active {
+    color: var(--text-primary);
+  }
+
+  .site-header__link.is-active::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+
+  .site-header__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+</style>

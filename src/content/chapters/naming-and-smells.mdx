@@ -1,0 +1,30 @@
+---
+title: 'Naming и smells: почему Manager и Helper — красный флаг'
+order: 2
+level: 1
+status: draft
+description: 'Как имена классов и методов сигнализируют о проблемах архитектуры. Отдельная глава про Naming — потому что 50% code smells ловятся именно по именам.'
+tldr:
+  - 'Имя класса — это гипотеза о его ответственности. Плохое имя = неточная гипотеза.'
+  - '«Manager», «Helper», «Utils», «Data», «Info», «Processor» — почти всегда сигнал coincidental cohesion.'
+  - 'Глагол в имени класса, «and» в имени, суффикс -er без явной ответственности — известные smells.'
+  - 'Naming нельзя фиксить в отрыве от структуры: переименование часто вскрывает нужду в декомпозиции.'
+sources:
+  - fowler-refactoring
+  - metz-poodr
+  - martin-clean-code
+tags: [naming, smells, cohesion]
+---
+
+## В разработке
+
+Эта глава будет о том, как имена сигнализируют о проблемах. Готова к волне 2.
+
+Основные темы:
+
+- Weasel words в именах: Manager, Helper, Handler, Processor, Data, Info, Service.
+- Как имена наследуют технологические pattern'ы (`OrderDAO`, `OrderVO`).
+- Naming methods: командная форма для команд, вопросительная — для queries.
+- Sandi Metz: «имя — это гипотеза», как проверять гипотезу через тесты.
+- Feature Envy и другие smells, которые ловятся через имена.
+- Практика — как переименовать `UserManager` в 4 корректных класса.

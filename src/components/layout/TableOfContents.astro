@@ -1,0 +1,95 @@
+---
+import type { MarkdownHeading } from 'astro';
+
+interface Props {
+  headings: MarkdownHeading[];
+}
+
+const { headings } = Astro.props;
+const items = headings.filter((h) => h.depth === 2 || h.depth === 3);
+---
+
+{items.length > 0 && (
+  <nav class="toc" aria-label="Оглавление главы">
+    <p class="eyebrow toc__title">На этой странице</p>
+    <ul class="toc__list">
+      {items.map((h) => (
+        <li class:list={['toc__item', `toc__item--depth-${h.depth}`]}>
+          <a href={`#${h.slug}`} data-toc-link={h.slug}>{h.text}</a>
+        </li>
+      ))}
+    </ul>
+  </nav>
+)}
+
+<script>
+  const links = document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]');
+  if (links.length > 0) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const id = entry.target.getAttribute('id');
+          if (!id) return;
+          const link = document.querySelector(`[data-toc-link="${id}"]`);
+          if (!link) return;
+          if (entry.isIntersecting) {
+            document
+              .querySelectorAll('[data-toc-link]')
+              .forEach((l) => l.classList.remove('is-active'));
+            link.classList.add('is-active');
+          }
+        });
+      },
+      { rootMargin: '-80px 0px -60% 0px', threshold: 0 }
+    );
+
+    document
+      .querySelectorAll<HTMLElement>('.prose h2[id], .prose h3[id]')
+      .forEach((h) => observer.observe(h));
+  }
+</script>
+
+<style>
+  .toc {
+    font-size: var(--text-sm);
+    padding-left: var(--space-3);
+  }
+
+  .toc__title {
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .toc__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    border-left: 1px solid var(--border-subtle);
+    padding-left: var(--space-3);
+  }
+
+  .toc__item a {
+    display: block;
+    padding: 0.15em 0;
+    color: var(--text-muted);
+    text-decoration: none;
+    line-height: 1.4;
+    font-size: var(--text-sm);
+    transition: color var(--duration-fast);
+  }
+
+  .toc__item--depth-3 a {
+    padding-left: var(--space-3);
+    font-size: 0.8125rem;
+  }
+
+  .toc__item a:hover {
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+
+  .toc__item a.is-active {
+    color: var(--accent);
+  }
+</style>

@@ -1,0 +1,29 @@
+---
+title: 'Read models и projections'
+order: 22
+level: 6
+status: draft
+description: 'Read side в CQRS: денормализованные модели, projections, eventual consistency.'
+tldr:
+  - 'Read model не обязан соответствовать write model.'
+  - 'Projections: подписчики на события, строят собственный view.'
+  - 'Eventual consistency — понятно бизнесу или нет?'
+  - 'Materialized views в БД — простой способ начать без полного CQRS.'
+sources:
+  - young-cqrs
+  - fowler-cqrs
+  - vernon-implementing-ddd
+tags: [cqrs, read-model, projection]
+---
+
+## В разработке
+
+Готова к волне 6.
+
+Темы:
+
+- Читающая сторона: денормализация, sparse indexes.
+- Projections: как их писать и как обновлять.
+- Rebuild projections: catch-up.
+- Materialized views vs custom projection.
+- Consistency контракт: read-your-writes, monotonic reads.

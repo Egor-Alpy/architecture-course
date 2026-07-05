@@ -1,0 +1,29 @@
+---
+title: 'Mappers и изоляция ORM'
+order: 14
+level: 4
+status: draft
+description: 'Как удержать ORM за границей domain. Data Mapper vs Active Record. Мапперы на SQLAlchemy.'
+tldr:
+  - 'ORM — infrastructure detail. Domain не должен наследоваться от Base.'
+  - 'Data Mapper (Fowler): отдельный класс переводит domain ↔ ORM. Active Record — обратное.'
+  - 'В SQLAlchemy 2.x возможен «imperative mapping» — domain-класс не касается декораторов.'
+  - 'Цена: код маппера. Выгода: полная изоляция domain, тестируемость.'
+sources:
+  - fowler-poeaa
+  - khorikov-unit-testing
+  - percival-cosmic-python
+tags: [orm, mapper, active-record, data-mapper]
+---
+
+## В разработке
+
+Готова к волне 4.
+
+Темы:
+
+- Data Mapper vs Active Record: где применять.
+- SQLAlchemy imperative mapping (registry.map_imperatively).
+- Как писать маппер: to_domain / to_orm.
+- Проблемы lazy loading в async — почему selectinload обязателен.
+- Cosmic Python (Percival & Gregory) как справочник.

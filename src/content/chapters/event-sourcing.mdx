@@ -1,0 +1,31 @@
+---
+title: 'Event Sourcing'
+order: 21
+level: 6
+status: draft
+description: 'Хранить события, не state. Rebuild state on-demand. Версионирование событий, snapshots.'
+tldr:
+  - 'Event Sourcing — состояние выводится из последовательности событий.'
+  - 'Плюсы: полная история, audit trail, time travel.'
+  - 'Минусы: сложность, versioning событий, projections lag.'
+  - 'Не для каждого проекта. Хорошо для доменов с ценной историей (finance, insurance).'
+sources:
+  - young-event-sourcing
+  - vernon-implementing-ddd
+  - fowler-event-sourcing
+tags: [event-sourcing, cqrs, projections]
+---
+
+## В разработке
+
+Готова к волне 6.
+
+Темы:
+
+- ES: только события в append-only log.
+- Aggregate реконструируется из истории.
+- Projections: build read model из stream.
+- Snapshots для performance.
+- Event versioning: upcasters, event registry.
+- Когда ES оправдан, когда — overkill.
+- EventStoreDB, Kafka как event log.

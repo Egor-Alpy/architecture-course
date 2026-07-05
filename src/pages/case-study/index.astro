@@ -1,0 +1,237 @@
+---
+import PageLayout from '../../layouts/PageLayout.astro';
+
+const studies = [
+  {
+    slug: 'mapper-in-use-case',
+    title: 'Mapper внутри use case',
+    kind: 'antipattern',
+    summary:
+      'Use case знает про формат внешнего consumer (matcher-service). Утечка транспортного контракта в бизнес-слой. Разбираем, как вынести в OutgoingMessageMapper.',
+    chapters: ['clean-architecture', 'repository-pattern'],
+  },
+  {
+    slug: 'empty-domain-folder',
+    title: 'Пустая папка domain/',
+    kind: 'observation',
+    summary:
+      'Классический anemic model в микросервисе-оркестраторе. Приемлемо для простых сценариев. Признаки, что уже пора вводить domain layer.',
+    chapters: ['clean-architecture'],
+  },
+  {
+    slug: 'dual-write-without-outbox',
+    title: 'Двойная запись без Outbox',
+    kind: 'antipattern',
+    summary:
+      'repository.save() + event_publisher.publish() без атомарности. При падении между шагами теряется событие или расходятся хранилища. Разбор с рефакторингом через Outbox.',
+    chapters: ['repository-pattern'],
+  },
+  {
+    slug: 'transaction-in-repository',
+    title: 'Транзакция внутри репозитория',
+    kind: 'observation',
+    summary:
+      'session.begin() спрятан в методе Repository. Нельзя объединить с другими операциями в одну транзакцию. Правильно — Unit of Work на уровне use case.',
+    chapters: ['repository-pattern'],
+  },
+  {
+    slug: 'port-through-protocol',
+    title: 'Port через Python Protocol',
+    kind: 'good',
+    summary:
+      'Structural subtyping (PEP 544) вместо ABC даёт чистый Port без наследования. Реализация не декларирует зависимость от интерфейса — что и есть смысл инверсии.',
+    chapters: ['clean-architecture', 'repository-pattern'],
+  },
+  {
+    slug: 'composition-root-dishka',
+    title: 'Composition root на Dishka',
+    kind: 'good',
+    summary:
+      'Все bindings port→adapter собраны в одном месте, use case не знает про инициализацию инфраструктуры. Хороший пример явного DI без Service Locator.',
+    chapters: ['clean-architecture'],
+  },
+];
+
+const kindMeta = {
+  antipattern: { label: 'Антипаттерн', color: 'danger' as const },
+  observation: { label: 'Наблюдение', color: 'warning' as const },
+  good: { label: 'Хороший пример', color: 'accent' as const },
+};
+---
+
+<PageLayout
+  title="Разбор реального проекта"
+  description="Разбор паттернов и антипаттернов на анонимизированном коде реального Python-микросервиса."
+  eyebrow="Case Study"
+  heading="Разбор реального кода"
+  lead="Курс не работает на BankAccount. Все разборы — на реальном Python-микросервисе (FastAPI + Dishka + FastStream + SQLAlchemy async), анонимизированном для публикации."
+>
+  <div class="cs-intro">
+    <h2 class="cs-intro__title">Что за сервис</h2>
+    <p>
+      Анонимизированный микросервис обработки товарных позиций. Получает <code>OrderItemMessage</code>
+      из RabbitMQ, отправляет характеристики во внешний <code>marketplace-api</code> для
+      нормализации, сохраняет результат в PostgreSQL, публикует событие для сервиса
+      подбора аналогов (<code>matcher-service</code>).
+    </p>
+    <div class="cs-stack cluster">
+      <span class="tag mono">Python 3.13</span>
+      <span class="tag mono">FastAPI + FastStream</span>
+      <span class="tag mono">Dishka DI</span>
+      <span class="tag mono">SQLAlchemy 2.x async</span>
+      <span class="tag mono">asyncpg + PgBouncer</span>
+      <span class="tag mono">RabbitMQ</span>
+    </div>
+    <p class="muted">
+      Архитектура — Hexagonal (Ports & Adapters). Domain layer формально пустой —
+      сервис-оркестратор без rich model.
+    </p>
+  </div>
+
+  <h2 class="cs-heading">Разборы</h2>
+  <ul class="cs-list">
+    {studies.map((s) => {
+      const meta = kindMeta[s.kind as keyof typeof kindMeta];
+      return (
+        <li class="cs-item">
+          <span class:list={['cs-item__kind', 'mono', `cs-item__kind--${meta.color}`]}>
+            {meta.label}
+          </span>
+          <h3 class="cs-item__title">{s.title}</h3>
+          <p class="cs-item__summary">{s.summary}</p>
+          <p class="cs-item__refs mono muted">
+            обсуждается в: {s.chapters.map((c, i) => (
+              <>
+                <a href={`/chapters/${c}/`}>{c}</a>{i < s.chapters.length - 1 ? ', ' : ''}
+              </>
+            ))}
+          </p>
+        </li>
+      );
+    })}
+  </ul>
+
+  <div class="cs-outro">
+    <p class="mono muted">
+      Полный разбор с построчными комментариями будет во второй волне курса. Сейчас
+      ключевые фрагменты вплетены в главы 02 и 03.
+    </p>
+  </div>
+</PageLayout>
+
+<style>
+  .cs-intro {
+    margin-bottom: var(--space-7);
+    padding: var(--space-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .cs-intro__title {
+    font-family: var(--font-display);
+    font-size: var(--text-xl);
+  }
+
+  .cs-intro p {
+    line-height: var(--leading-normal);
+  }
+
+  .cs-intro code {
+    padding: 0.15em 0.4em;
+    background: var(--bg-code);
+    border: 1px solid var(--border-subtle);
+    border-radius: 2px;
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+
+  .cs-heading {
+    font-family: var(--font-display);
+    font-size: var(--text-2xl);
+    margin-bottom: var(--space-5);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .cs-list {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-4);
+    list-style: none;
+    padding-left: 0;
+  }
+
+  @media (min-width: 800px) {
+    .cs-list {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .cs-item {
+    padding: var(--space-4) var(--space-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .cs-item__kind {
+    align-self: flex-start;
+    padding: 0.15em 0.5em;
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    border-radius: var(--radius-sm);
+    border: 1px solid;
+  }
+
+  .cs-item__kind--danger {
+    color: var(--danger);
+    border-color: var(--danger);
+    background: var(--danger-muted);
+  }
+
+  .cs-item__kind--accent {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-fade);
+  }
+
+  .cs-item__kind--warning {
+    color: var(--warning);
+    border-color: var(--warning);
+    background: var(--warning-muted);
+  }
+
+  .cs-item__title {
+    font-family: var(--font-display);
+    font-size: var(--text-lg);
+    line-height: var(--leading-snug);
+  }
+
+  .cs-item__summary {
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    line-height: var(--leading-normal);
+  }
+
+  .cs-item__refs {
+    margin-top: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px dotted var(--border-subtle);
+    font-size: var(--text-xs);
+  }
+
+  .cs-outro {
+    margin-top: var(--space-7);
+    padding: var(--space-4);
+    text-align: center;
+    border-top: 1px solid var(--border-subtle);
+  }
+</style>

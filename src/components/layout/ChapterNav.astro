@@ -1,0 +1,78 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { chapterHref } from '../../lib/nav';
+
+interface Props {
+  prev: CollectionEntry<'chapters'> | null;
+  next: CollectionEntry<'chapters'> | null;
+}
+
+const { prev, next } = Astro.props;
+---
+
+<nav class="chapter-nav" aria-label="Навигация по главам">
+  {prev ? (
+    <a href={chapterHref(prev.id)} class="chapter-nav__link chapter-nav__link--prev">
+      <span class="eyebrow">← Предыдущая</span>
+      <span class="chapter-nav__title">
+        <span class="mono muted">{String(prev.data.order).padStart(2, '0')}</span>
+        {prev.data.title}
+      </span>
+    </a>
+  ) : <span />}
+
+  {next ? (
+    <a href={chapterHref(next.id)} class="chapter-nav__link chapter-nav__link--next">
+      <span class="eyebrow">Следующая →</span>
+      <span class="chapter-nav__title">
+        <span class="mono muted">{String(next.data.order).padStart(2, '0')}</span>
+        {next.data.title}
+      </span>
+    </a>
+  ) : <span />}
+</nav>
+
+<style>
+  .chapter-nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-4);
+    margin-top: var(--space-8);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .chapter-nav__link {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    text-decoration: none;
+    transition: all var(--duration-fast) var(--ease-out);
+  }
+
+  .chapter-nav__link:hover {
+    text-decoration: none;
+    border-color: var(--accent);
+    background: var(--accent-fade);
+  }
+
+  .chapter-nav__link--next {
+    text-align: right;
+    align-items: flex-end;
+  }
+
+  .chapter-nav__title {
+    font-family: var(--font-display);
+    font-size: var(--text-md);
+    line-height: var(--leading-snug);
+  }
+
+  .chapter-nav__title .mono {
+    margin-right: var(--space-2);
+  }
+</style>

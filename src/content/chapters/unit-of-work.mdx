@@ -1,0 +1,28 @@
+---
+title: 'Unit of Work'
+order: 13
+level: 4
+status: draft
+description: 'Как управлять транзакциями явно. UoW в SQLAlchemy async. Nested transactions, savepoints.'
+tldr:
+  - 'Unit of Work — объект, отслеживающий изменения и координирующий commit.'
+  - 'В SQLAlchemy AsyncSession = UoW. В других стеках может понадобиться собственный.'
+  - 'Одна транзакция = один use case. Не короче.'
+  - 'Nested transactions через savepoints — редко нужны, но важно понимать, что это.'
+sources:
+  - fowler-poeaa
+  - vernon-implementing-ddd
+tags: [unit-of-work, transactions, persistence]
+---
+
+## В разработке
+
+Готова к волне 4. Расширяет главу Repository.
+
+Темы:
+
+- UoW в PoEAA: change tracking + coordinated commit.
+- AsyncSession как реализация UoW.
+- Where does UoW live: use case, not repository.
+- Nested transactions через savepoints.
+- Isolation levels: когда важно, когда нет.

@@ -1,0 +1,476 @@
+---
+title: 'Repository Pattern (deep dive)'
+order: 12
+level: 4
+status: published
+description: 'Evans, Fowler, Khorikov, Vernon — четыре точки зрения на Repository. Collection- vs persistence-oriented. Generic Repository и IQueryable-leaking как антипаттерны. Outbox. Критика Seemann. Python + SQLAlchemy 2.x async.'
+tldr:
+  - 'Repository — самый переопределяемый паттерн в отрасли. Мы разберём 4 определения и покажем, какое когда.'
+  - 'Generic Repository и IQueryable-leaking — почти всегда плохо. Разберёмся почему.'
+  - 'Collection-oriented vs persistence-oriented — важное различие Vernon для async-стеков.'
+  - 'Seemann считает Repository антипаттерном поверх ORM. Разберём его аргументы.'
+sources:
+  - evans-ddd
+  - fowler-poeaa
+  - khorikov-unit-testing
+  - vernon-implementing-ddd
+  - seemann-di-principles
+  - richardson-microservices
+  - kleppmann-ddia
+tags: [repository, unit-of-work, outbox, persistence, ddd]
+---
+
+import Quiz from '../../components/interactive/Quiz/index.tsx';
+
+## Почему это самый спорный паттерн
+
+Открываете статью «Repository Pattern in Python» — видите обёртку над SQLAlchemy с методами `get`, `get_all`, `save`, `delete`. Открываете Fowler — видите mediation между domain и mapping. Открываете Evans — видите коллекцию агрегатов. Открываете Khorikov — узнаёте, что 90% Repository в open source — антипаттерн. Открываете Seemann — узнаёте, что Repository вообще не нужен, если у вас есть ORM.
+
+Так что же такое Repository?
+
+Правильный ответ: у Repository **нет** одного определения, потому что его переопределяли четыре раза, и все четыре трактовки продолжают жить. В этой главе — карта версий, и когда какая уместна.
+
+## Evans (2003) — оригинал
+
+<Quote author="Eric Evans" source="Domain-Driven Design" year={2003}>
+For each type of object that needs global access, create an object that can provide the illusion of an in-memory collection of all objects of that type.
+</Quote>
+
+Ключевое слово — **illusion**. Repository прикидывается in-memory коллекцией.
+
+- Работает только с **Aggregate Root**, не с любой сущностью.
+- Возвращает **полностью загруженный агрегат** — со всеми child entities.
+- Скрывает `persistence` полностью. Клиент не знает, есть ли БД, кэш, файл, SOAP.
+
+Пример по Evans:
+
+```python
+class OrderRepository(Protocol):
+    def order_of_id(self, order_id: OrderId) -> Order | None: ...
+    def orders_placed_after(self, when: datetime) -> list[Order]: ...
+    def add(self, order: Order) -> None: ...
+    def remove(self, order: Order) -> None: ...
+```
+
+Обратите внимание: `add` и `remove` — не `save` и `delete`. Это коллекционная семантика. `Order` изменённый после `find` сохраняется автоматически (identity map / change tracking у ORM).
+
+Что важно у Evans:
+
+- **1 Repository = 1 Aggregate Root.** `OrderRepository` работает с `Order`, включая его `OrderLine`. Нет отдельного `OrderLineRepository`.
+- **Queries — часть Repository.** `orders_placed_after` — метод Repository, а не свободная функция.
+- **Domain-язык в именах методов.** Не `find_by_created_at`, а `orders_placed_after`.
+
+## Fowler (2002) — PoEAA
+
+Fowler в *Patterns of Enterprise Application Architecture* формулирует Repository почти так же, но акцентирует roleли **посредника** между domain и data mapping.
+
+<Quote author="Martin Fowler" source="Patterns of Enterprise Application Architecture" year={2002}>
+Mediates between the domain and data mapping layers using a collection-like interface for accessing domain objects.
+</Quote>
+
+Разница с Evans:
+
+- Fowler допускает **Query Object** как аргумент — Repository принимает объект-запрос и возвращает удовлетворяющие агрегаты. Гибкость ценой сложности.
+- Более практичен, менее догматичен по коллекционной семантике.
+
+## Khorikov — критика и переформулировка
+
+Vladimir Khorikov в блоге [Enterprise Craftsmanship](https://enterprisecraftsmanship.com/) и книге *Unit Testing* (2020) — самый резкий критик того, во что Repository превратился в open source.
+
+Три правила Khorikov:
+
+1. **Один Repository на один Aggregate Root.** Не «на entity», не «на table». На aggregate.
+2. **Не возвращает `IQueryable` / `Query` / `Select`.** Никаких query builders наружу.
+3. **Не возвращает DTO.** Возвращает Aggregate. Маппинг в DTO — задача читающего сайта (query side, если есть CQRS).
+
+<Callout kind="pitfall" title="Что читают в 90% статей">
+```python
+class UserRepository:
+    async def get_all(self) -> list[UserDTO]: ...
+    async def get_by_id(self, id: int) -> UserDTO | None: ...
+    async def get_by_email(self, email: str) -> UserDTO | None: ...
+    async def get_active_after(self, dt: datetime) -> list[UserDTO]: ...
+```
+
+По Khorikov здесь три ошибки:
+- Возвращает DTO, а не Aggregate.
+- Методы `get_by_*` — CRUD-именование, не бизнесовое.
+- Одинаковый шаблон намекает на Generic Repository — следующая ступень вниз.
+</Callout>
+
+Правильный по Khorikov:
+
+```python
+class UserRepository(Protocol):
+    async def find_active_users_registered_after(self, dt: datetime) -> list[User]: ...
+    async def find_by_email(self, email: Email) -> User | None: ...
+    async def save(self, user: User) -> None: ...
+```
+
+Имя метода описывает **бизнесовый вопрос**. `find_active_users_registered_after` — намного лучше «`get_by_status_and_created_at`».
+
+## Vernon — collection vs persistence
+
+Vaughn Vernon в *Implementing Domain-Driven Design* (2013) вводит важное различие.
+
+**Collection-oriented Repository** (близко к Evans):
+
+```python
+class OrderRepository:
+    def add(self, order: Order) -> None: ...
+    def remove(self, order: Order) -> None: ...
+    def order_of_id(self, id: OrderId) -> Order: ...
+```
+
+Изменённый после `order_of_id` `Order` сохраняется **автоматически** — как in-memory коллекция. Работает поверх ORM с identity map (SQLAlchemy, Hibernate).
+
+**Persistence-oriented Repository:**
+
+```python
+class OrderRepository:
+    async def save(self, order: Order) -> None: ...
+    async def delete(self, order_id: OrderId) -> None: ...
+    async def find_by_id(self, id: OrderId) -> Order | None: ...
+```
+
+`save` вызывается **явно** после изменений. Не полагается на change tracking. Проще, предсказуемее в async-контекстах, где lifetime сессии контролируется вручную.
+
+**Vernon рекомендует persistence-oriented для большинства современных проектов.** Меньше магии, явнее контроль транзакций.
+
+## Как правильно: пример на SQLAlchemy 2.x async
+
+Отсутствие бизнес-логики и явный маппинг domain ↔ ORM:
+
+```python title="app/domain/order.py"
+@dataclass
+class Order:
+    id: OrderId
+    customer_id: CustomerId
+    lines: list[OrderLine]
+    status: OrderStatus
+    total: Money
+
+    def confirm(self) -> None:
+        if self.status is not OrderStatus.PENDING:
+            raise CannotConfirmError(self.status)
+        self.status = OrderStatus.CONFIRMED
+```
+
+```python title="app/application/ports/order_repository.py"
+class OrderRepositoryPort(Protocol):
+    async def find_by_id(self, order_id: OrderId) -> Order | None: ...
+    async def save(self, order: Order) -> None: ...
+    async def find_pending_older_than(self, dt: datetime) -> list[Order]: ...
+```
+
+```python title="app/infrastructure/db/postgres_order_repository.py"
+class PostgresOrderRepository(OrderRepositoryPort):
+    def __init__(self, session: AsyncSession):     # [!code highlight]
+        self._session = session
+
+    async def find_by_id(self, order_id: OrderId) -> Order | None:
+        stmt = (
+            select(OrderRow)
+            .where(OrderRow.id == order_id.value)
+            .options(selectinload(OrderRow.lines))
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_domain(row) if row else None
+
+    async def save(self, order: Order) -> None:
+        row = _to_orm(order)
+        await self._session.merge(row)
+```
+
+Ключевые решения:
+
+- **Session injected**, не создаётся внутри репозитория. Транзакцию контролирует use case, а не Repository.
+- **Возвращает `Order`, а не `OrderRow`.** Маппер `_to_domain` — часть infrastructure.
+- **Bounded методы** — `find_pending_older_than`, а не `find_by_status_and_created_at_lt`.
+- **`selectinload`** — репозиторий обеспечивает полную загрузку агрегата (child entities). Клиент не знает про lazy loading.
+
+## Unit of Work — где живёт транзакция
+
+Repository **не** должен открывать транзакцию сам. Это функция Unit of Work — по Fowler, «объект, отслеживающий изменения и координирующий запись».
+
+В SQLAlchemy async **`AsyncSession` = Unit of Work**.
+
+**Плохо:**
+
+```python bad
+class PostgresOrderRepository:
+    async def save(self, order):
+        async with self._session_factory() as session:  # [!code highlight]
+            async with session.begin():                 # [!code highlight]
+                # ... запись
+```
+
+Транзакция инкапсулирована в репозитории. Нельзя объединить с сохранением другого агрегата в одну транзакцию.
+
+**Правильно:**
+
+```python
+class PlaceOrderUseCase:
+    def __init__(self, uow: UnitOfWork, repo: OrderRepositoryPort, ...):
+        self._uow = uow
+        self._repo = repo
+
+    async def execute(self, cmd: PlaceOrderCommand) -> OrderId:
+        async with self._uow:                    # [!code highlight]
+            order = Order.place(cmd)
+            await self._repo.save(order)
+            await self._events.publish(order.pull_events())
+            return order.id
+```
+
+Use case открывает транзакцию, репозитории оперируют в её контексте, коммит происходит на выходе из `async with`. Один сценарий — одна транзакция, всё атомарно.
+
+## Outbox Pattern — dual write
+
+Проблема: use case сохраняет `Order` в БД **и** публикует `OrderPlaced` в RabbitMQ. Что если БД коммит прошёл, а RabbitMQ упал? Событие потеряно. Или наоборот — событие ушло, БД откатилась? Consumer получил событие, но данных нет.
+
+<Definition term="Dual write" en="двойная запись">
+Ситуация, когда бизнес-операция должна атомарно изменить состояние **в двух разных системах** (например, БД и брокер сообщений), но эти системы не участвуют в общей транзакции.
+</Definition>
+
+**Решение — Outbox.** Событие записывается в **ту же БД**, в отдельную таблицу `outbox`, в **той же транзакции** что и агрегат. Отдельный процесс-relay читает outbox и публикует. При падении relay — просто перечитает.
+
+```python
+class PlaceOrderUseCase:
+    async def execute(self, cmd):
+        async with self._uow:
+            order = Order.place(cmd)
+            await self._orders.save(order)
+
+            # то же соединение, та же транзакция
+            for event in order.pull_events():
+                await self._outbox.append(event)   # [!code highlight]
+```
+
+Отдельный worker:
+
+```python
+class OutboxRelay:
+    async def run(self):
+        while True:
+            batch = await self._outbox.fetch_unpublished(limit=100)
+            for event in batch:
+                await self._publisher.publish(event)
+                await self._outbox.mark_published(event.id)
+            await asyncio.sleep(1)
+```
+
+Ссылки: Kleppmann *Designing Data-Intensive Applications*, глава 11 (streams); Richardson *Microservices Patterns*, Chapter 3 (Transactional Outbox); [microservices.io/patterns/data/transactional-outbox](https://microservices.io/patterns/data/transactional-outbox.html).
+
+## Как не надо
+
+### Generic Repository
+
+```python bad
+class Repository(Generic[T]):                     # [!code highlight]
+    async def get(self, id: int) -> T | None: ...
+    async def get_all(self) -> list[T]: ...
+    async def save(self, entity: T) -> None: ...
+    async def delete(self, id: int) -> None: ...
+
+# использование:
+order_repo = Repository[Order](session)
+user_repo = Repository[User](session)
+```
+
+Проблемы:
+
+1. **Одинаковый интерфейс для разных агрегатов.** Order и User имеют разные бизнесовые запросы. Generic Repository стирает эту разницу.
+2. **Возвращает всё через `get_all`.** В проде это `SELECT * FROM orders` без `LIMIT`. Однажды таблица вырастет — сервер упадёт.
+3. **CRUD-именование.** `get`, `save`, `delete` — не бизнесовые операции. `Order.confirm()` не имеет соответствия в Repository.
+
+[Khorikov разбирает это подробно](https://enterprisecraftsmanship.com/posts/repository-pattern-generic/): «Generic Repository — антипаттерн, потому что применяет один интерфейс к сущностям, которые ничего общего не имеют».
+
+### Repository возвращает Query Object / IQueryable
+
+```python bad
+class OrderRepository:
+    def query(self) -> Select[Order]:                     # [!code highlight]
+        return select(OrderRow)
+
+# в use case:
+orders = await session.execute(
+    order_repo.query()
+    .where(OrderRow.status == "pending")
+    .order_by(OrderRow.created_at.desc())
+    .limit(10)
+)
+```
+
+Что здесь плохо:
+
+- Use case знает про **SQLAlchemy**. Заменить БД нельзя.
+- Query-логика («pending», order by created_at, limit 10) размазана по use case'ам.
+- Тест use case требует настраивать SQLAlchemy.
+
+Это .NET-специфичная критика (`IQueryable`), но применима к любому language. Правильно: `find_pending_orders_sorted_by_recency(limit=10)` — репозиторий отвечает за конкретный запрос.
+
+### Repository с бизнес-логикой
+
+```python bad
+class OrderRepository:
+    async def confirm_order(self, order_id):          # [!code highlight]
+        order = await self.find_by_id(order_id)
+        if order.status != "pending":
+            raise ...
+        order.status = "confirmed"
+        await self.save(order)
+```
+
+`confirm_order` — **бизнес-операция**, её место в `Order.confirm()`. Repository должен только персистить, не решать. Иначе бизнес-правила размажутся между domain и infrastructure.
+
+### Repository возвращает DTO
+
+```python bad
+class OrderRepository:
+    async def find_by_id(self, id) -> OrderDTO: ...       # [!code highlight]
+```
+
+Repository теперь принял на себя ответственность **presentation layer**. Как только появится второй потребитель с другим форматом — нужен второй метод, второй DTO. Ответственности сливаются.
+
+Правильно: Repository возвращает `Order` (Aggregate). Маппинг в DTO — там, где формируется response (query side, controller, handler).
+
+## Критика Seemann — Repository антипаттерн?
+
+В посте [«IsRepository an Anti-Pattern?»](https://blog.ploeh.dk/2011/12/13/is-service-locator-related-to-inversion-of-control/) (и в развитии темы) Mark Seemann утверждает: если у вас уже есть ORM, дополнительный Repository — избыточная абстракция.
+
+Аргументы:
+
+1. **DbContext (EF) / AsyncSession (SQLAlchemy) = Repository + Unit of Work.** Обе роли уже сыграны ORM.
+2. **Абстракция ради абстракции.** Оборачивание ORM ещё одним слоем не даёт новой мощности.
+3. **Тесты через in-memory ORM возможны.** SQLite in-memory для SQLAlchemy покрывает большинство сценариев.
+
+Контраргументы:
+
+1. **Тестируемость.** Полностью in-memory Fake Repository не требует SQLite, WAL, миграций. Быстрее.
+2. **Явные бизнесовые запросы.** `find_pending_older_than(dt)` — самодокументирующийся код. `session.execute(select(...).where(...))` — нет.
+3. **Защита от протечки ORM.** `selectinload`, `AsyncSession.expunge`, `Mapped[...]` — детали SQLAlchemy. Repository удерживает их за границей.
+4. **Возможность сменить хранилище.** Redkin случай, но встречается — миграция части сущностей в document-store, кэширование в Redis.
+
+<Callout kind="insight">
+Правильная позиция: Repository — **не универсально «нужно»** и **не универсально «антипаттерн»**. Trade-off. Правило: для сложного домена с многими типами запросов — Repository оправдан. Для CRUD над одной таблицей — прямая работа с session допустима.
+</Callout>
+
+## Trade-offs
+
+| Ситуация | Repository оправдан | Без Repository |
+|--|--|--|
+| Много бизнесовых запросов, каждый со своим именем | ✓ | |
+| Нужны тесты use case без БД | ✓ | |
+| Работа с одной таблицей, CRUD | | ✓ |
+| Планируется смена хранилища | ✓ | |
+| Read-heavy, много ad-hoc запросов | | ✓ (CQRS read side) |
+| Строгая изоляция domain от ORM | ✓ | |
+
+## В твоём же коде
+
+Разбор из анонимизированного микросервиса:
+
+```python
+class PostgresItemRepository(ItemRepositoryPort):
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]):
+        self._session_factory = session_factory
+
+    async def update_normalized_data(
+        self, item_id: int, normalized_map: Dict[int, dict]
+    ) -> None:
+        async with self._session_factory() as session:  # [!code highlight]
+            async with session.begin():                 # [!code highlight]
+                for cid, data in normalized_map.items():
+                    stmt = update(ItemAttributes).where(...).values(...)
+                    await session.execute(stmt)
+```
+
+Что видим:
+
+**Плюс.** Port + Adapter разделены. `ItemRepositoryPort` в application, `PostgresItemRepository` в infrastructure. Правило зависимостей соблюдено.
+
+**Минус 1: транзакция внутри репозитория.** `session.begin()` внутри метода. Нельзя объединить с публикацией события в Outbox — нужна отдельная транзакция или расщепление. Правильно: `AsyncSession` инжектится (без session_factory), UoW-контроль — на уровне use case.
+
+**Минус 2: CRUD-имя метода.** `update_normalized_data(item_id, map)` — технологическое имя. Не говорит, зачем это делается. Бизнесовая формулировка была бы `mark_items_as_normalized(item_id, results)` или подобная — привязка к сценарию.
+
+**Минус 3: dual write.** В use case после `update_normalized_data` вызывается `event_publisher.publish_standardized_position(...)` — публикация в RabbitMQ. Обе операции не атомарны: падение RabbitMQ между шагами теряет событие. Решение — Outbox: писать событие в ту же БД, в ту же транзакцию, а публиковать отдельным relay.
+
+Полный рефакторинг — на странице [Разбор реального проекта](/case-study/), «dual-write-without-outbox».
+
+## Дальнейшее чтение
+
+- **Eric Evans.** *Domain-Driven Design: Tackling Complexity in the Heart of Software.* Addison-Wesley, 2003. Chapter 6 — Repository.
+- **Martin Fowler.** *Patterns of Enterprise Application Architecture.* Addison-Wesley, 2002. Repository, Unit of Work, Query Object, Data Mapper.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Addison-Wesley, 2013. Chapter 12 — Repositories: collection- vs persistence-oriented.
+- **Vladimir Khorikov.** *Unit Testing: Principles, Practices, and Patterns.* Manning, 2020. Разбор Repository для тестируемости.
+- **Vladimir Khorikov.** [Repository Pattern Done Right](https://enterprisecraftsmanship.com/posts/repository-pattern-generic/) — критика Generic Repository.
+- **Mark Seemann.** [IsRepository an Anti-Pattern?](https://blog.ploeh.dk/) — критика Repository поверх ORM.
+- **Martin Kleppmann.** *Designing Data-Intensive Applications.* O'Reilly, 2017. Chapter 11 — про Outbox и надёжную доставку.
+- **Chris Richardson.** *Microservices Patterns.* Manning, 2018. Transactional Outbox, Saga.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'repository-pattern',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Что должен возвращать Repository по Evans / Khorikov?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'DTO для передачи в API', correct: false, explanation: 'DTO — задача presentation, не Repository. Смешение ответственностей.' },
+          { id: 'b', label: 'Aggregate (Aggregate Root) с загруженными child entities', correct: true, explanation: 'Верно. Repository возвращает полностью загруженный aggregate.' },
+          { id: 'c', label: 'IQueryable / Select для дальнейшей композиции в use case', correct: false, explanation: 'Утечка ORM в domain. Плохо по Khorikov.' },
+          { id: 'd', label: 'Пустой Optional, если нужно избежать null', correct: false, explanation: '`Optional[Aggregate]` — допустимо, но это не «что возвращает».' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Что не так с Generic Repository (Repository[T] с get/get_all/save)?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Одинаковый интерфейс для разных aggregate — стирает бизнесовые запросы', correct: true, explanation: 'Верно. Order и User требуют разных методов.' },
+          { id: 'b', label: 'get_all неизбежно тянет всю таблицу без LIMIT', correct: true, explanation: 'Верно. Классический источник проблем в проде.' },
+          { id: 'c', label: 'Всегда медленный из-за generics', correct: false, explanation: 'Производительность не при чём.' },
+          { id: 'd', label: 'CRUD-именование (get/save/delete) не отражает бизнесовые операции', correct: true, explanation: 'Верно. Бизнесовые запросы вымываются.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Где живёт транзакция?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Внутри метода Repository (session.begin() в save)', correct: false, explanation: 'Плохо: нельзя объединить несколько репозиториев в одну транзакцию.' },
+          { id: 'b', label: 'На уровне use case через Unit of Work (session инжектится в Repository)', correct: true, explanation: 'Верно. Use case — граница транзакции, репозитории работают в её контексте.' },
+          { id: 'c', label: 'На уровне HTTP-middleware', correct: false, explanation: 'Транспортный слой не должен управлять транзакциями бизнес-операций.' },
+          { id: 'd', label: 'В DI-контейнере', correct: false, explanation: 'DI управляет зависимостями, не транзакциями.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Что решает Transactional Outbox?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Ускоряет запись в БД', correct: false, explanation: 'Скорость не главная цель.' },
+          { id: 'b', label: 'Гарантирует атомарность записи в БД и публикации события в брокер (устраняет dual write)', correct: true, explanation: 'Верно. Событие пишется в ту же БД, в ту же транзакцию, публикуется отдельным relay.' },
+          { id: 'c', label: 'Заменяет собой Unit of Work', correct: false, explanation: 'Работает вместе с UoW, не заменяет.' },
+          { id: 'd', label: 'Обеспечивает шифрование сообщений', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Аргумент Seemann против Repository',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Repository всегда медленнее прямых SQL-запросов', correct: false, explanation: 'Производительность не главный аргумент.' },
+          { id: 'b', label: 'DbContext / AsyncSession уже реализуют Repository и Unit of Work — дополнительная абстракция избыточна', correct: true, explanation: 'Верно. Это ключевой аргумент Seemann.' },
+          { id: 'c', label: 'Repository не поддерживает транзакции', correct: false, explanation: 'Некорректно.' },
+          { id: 'd', label: 'ORM нельзя тестировать', correct: false, explanation: 'Ортогонально.' },
+        ],
+      },
+    ],
+  }}
+/>

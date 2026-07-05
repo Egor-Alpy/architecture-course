@@ -1,0 +1,52 @@
+---
+title: 'Anti-patterns Compendium'
+order: 25
+level: 7
+status: draft
+description: 'Big Ball of Mud, Distributed Monolith, God Object, Feature Envy, Anemic Domain, Service Locator. Финальный обзор.'
+tldr:
+  - 'Итоговая глава — все антипаттерны, встречавшиеся в курсе, в одном месте.'
+  - 'Каждый — с признаками, причинами появления и путём к исправлению.'
+  - 'Некоторые антипаттерны неизбежны на определённом этапе. Знать, когда пора уходить.'
+  - 'Практика: сканирование существующего проекта на признаки антипаттернов.'
+sources:
+  - foote-yoder-big-ball
+  - fowler-anemic-domain-model
+  - seemann-di-principles
+  - richardson-microservices
+tags: [anti-patterns, big-ball-of-mud, distributed-monolith]
+---
+
+## В разработке
+
+Готова к волне 7.
+
+Планируемый каталог антипаттернов:
+
+**На уровне класса:**
+- God Object / God Class
+- Feature Envy
+- Anemic Domain Model (Fowler 2003)
+- Data Class без поведения
+- Утилити-классы как коллекция статических методов
+
+**На уровне слоя:**
+- Repository = DAO
+- Generic Repository (Khorikov критика)
+- IQueryable / Query object leaking
+- Service Locator (Seemann критика)
+- Mapper внутри use case
+- Domain знает про ORM
+
+**На уровне системы:**
+- Big Ball of Mud (Foote & Yoder 1997)
+- Distributed Monolith
+- Shared Database между микросервисами
+- Chatty microservices (N+1 network)
+- Dual write без Outbox
+- Sync everything
+
+**Организационные:**
+- Cargo Cult Architecture (копируем Netflix без Netflix-масштаба)
+- Overengineering (Clean + DDD + CQRS + ES для CRUD-микросервиса)
+- Layer-oblivious сервис

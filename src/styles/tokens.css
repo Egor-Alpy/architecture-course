@@ -1,0 +1,143 @@
+/*
+ * Phosphor Terminal — палитра курса.
+ * Правило дисциплины: --accent (green) применяется ТОЛЬКО на CTA, focus-ring,
+ * active nav, стрелки в диаграммах, левой полосе callout. Body-links —
+ * underline + text-primary без цвета.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* поверхности */
+  --bg-canvas: oklch(14% 0.01 240);
+  --bg-surface: oklch(18% 0.015 240);
+  --bg-elevated: oklch(22% 0.02 240);
+  --bg-code: oklch(11% 0.008 240);
+  --bg-overlay: oklch(14% 0.01 240 / 0.85);
+
+  /* текст */
+  --text-primary: oklch(94% 0.005 240);
+  --text-secondary: oklch(72% 0.01 240);
+  --text-muted: oklch(52% 0.015 240);
+  --text-on-accent: oklch(14% 0.01 240);
+
+  /* границы */
+  --border-subtle: oklch(28% 0.02 240);
+  --border-strong: oklch(40% 0.03 240);
+  --border-focus: oklch(82% 0.15 145);
+
+  /* сигнальный цвет */
+  --accent: oklch(82% 0.15 145);
+  --accent-strong: oklch(88% 0.18 145);
+  --accent-muted: oklch(82% 0.15 145 / 0.15);
+  --accent-fade: oklch(82% 0.15 145 / 0.08);
+
+  --danger: oklch(70% 0.22 25);
+  --danger-muted: oklch(70% 0.22 25 / 0.12);
+  --warning: oklch(80% 0.15 85);
+  --warning-muted: oklch(80% 0.15 85 / 0.12);
+
+  /* типографика */
+  --font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono',
+    monospace;
+  --font-display: var(--font-mono);
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
+  --text-3xl: 2.5rem;
+  --text-4xl: clamp(2.5rem, 5vw + 1rem, 3.75rem);
+  --text-5xl: clamp(3rem, 7vw + 1rem, 5rem);
+
+  --leading-tight: 1.15;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+  --leading-relaxed: 1.7;
+
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.05em;
+  --tracking-wider: 0.12em;
+
+  /* пространство */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --space-9: 6rem;
+  --space-10: 8rem;
+
+  /* радиусы */
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  /* тени / focus */
+  --shadow-sm: 0 1px 2px oklch(0% 0 0 / 0.2);
+  --shadow-md: 0 4px 12px oklch(0% 0 0 / 0.3);
+  --shadow-lg: 0 12px 40px oklch(0% 0 0 / 0.5);
+  --ring-focus: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent);
+
+  /* motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --duration-fast: 120ms;
+  --duration-normal: 220ms;
+  --duration-slow: 400ms;
+
+  /* layout */
+  --content-max: 68ch;
+  --sidebar-width: 280px;
+  --toc-width: 260px;
+  --header-height: 64px;
+  --page-max: 1440px;
+}
+
+/* Light theme — как опция; включается через data-theme="light" на <html>. */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-canvas: oklch(98% 0.005 85);
+  --bg-surface: oklch(95% 0.008 85);
+  --bg-elevated: oklch(92% 0.01 85);
+  --bg-code: oklch(94% 0.01 85);
+  --bg-overlay: oklch(98% 0.005 85 / 0.9);
+
+  --text-primary: oklch(20% 0.02 260);
+  --text-secondary: oklch(40% 0.015 260);
+  --text-muted: oklch(55% 0.01 260);
+  --text-on-accent: oklch(20% 0.02 260);
+
+  --border-subtle: oklch(88% 0.015 85);
+  --border-strong: oklch(75% 0.02 85);
+  --border-focus: oklch(55% 0.18 145);
+
+  --accent: oklch(55% 0.18 145);
+  --accent-strong: oklch(48% 0.2 145);
+  --accent-muted: oklch(55% 0.18 145 / 0.15);
+  --accent-fade: oklch(55% 0.18 145 / 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

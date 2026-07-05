@@ -1,0 +1,49 @@
+---
+import BaseLayout from './BaseLayout.astro';
+
+interface Props {
+  title?: string;
+  description?: string;
+  eyebrow?: string;
+  heading?: string;
+  lead?: string;
+}
+
+const { title, description, eyebrow, heading, lead } = Astro.props;
+---
+
+<BaseLayout title={title} description={description}>
+  <article class="page container-narrow stack-xl">
+    {(eyebrow || heading || lead) && (
+      <header class="page__header">
+        {eyebrow && <p class="eyebrow">{eyebrow}</p>}
+        {heading && <h1>{heading}</h1>}
+        {lead && <p class="page__lead">{lead}</p>}
+      </header>
+    )}
+    <slot />
+  </article>
+</BaseLayout>
+
+<style>
+  .page {
+    padding-block: var(--space-7);
+  }
+
+  .page__header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .page__header h1 {
+    font-size: var(--text-4xl);
+  }
+
+  .page__lead {
+    font-size: var(--text-lg);
+    color: var(--text-secondary);
+    max-width: 60ch;
+    line-height: var(--leading-snug);
+  }
+</style>

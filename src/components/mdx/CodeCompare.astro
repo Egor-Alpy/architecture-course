@@ -1,0 +1,82 @@
+---
+interface Props {
+  badLabel?: string;
+  goodLabel?: string;
+  note?: string;
+}
+
+const { badLabel = 'Как не надо', goodLabel = 'Как правильно', note } = Astro.props;
+---
+
+<div class="code-compare">
+  <div class="code-compare__col code-compare__col--bad">
+    <div class="code-compare__label">
+      <span class="tag tag--danger">{badLabel}</span>
+    </div>
+    <div class="code-compare__body">
+      <slot name="bad" />
+    </div>
+  </div>
+  <div class="code-compare__col code-compare__col--good">
+    <div class="code-compare__label">
+      <span class="tag tag--accent">{goodLabel}</span>
+    </div>
+    <div class="code-compare__body">
+      <slot name="good" />
+    </div>
+  </div>
+  {note && (
+    <p class="code-compare__note mono muted">{note}</p>
+  )}
+</div>
+
+<style>
+  .code-compare {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-4);
+    margin: var(--space-6) 0;
+  }
+
+  @media (min-width: 900px) {
+    .code-compare {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .code-compare__col {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    min-width: 0;
+  }
+
+  .code-compare__col--bad {
+    border-left: 3px solid var(--danger);
+  }
+
+  .code-compare__col--good {
+    border-left: 3px solid var(--accent);
+  }
+
+  .code-compare__body :global(pre) {
+    margin: 0;
+    background: var(--bg-code);
+    font-size: var(--text-sm);
+  }
+
+  .code-compare__body :global(.astro-code) {
+    margin: 0;
+  }
+
+  .code-compare__note {
+    grid-column: 1 / -1;
+    font-size: var(--text-xs);
+    text-align: center;
+    padding: var(--space-2);
+  }
+</style>

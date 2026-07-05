@@ -1,0 +1,95 @@
+---
+import PageLayout from '../../layouts/PageLayout.astro';
+import { getCollection } from 'astro:content';
+
+const terms = (await getCollection('glossary')).sort((a, b) =>
+  a.data.term.localeCompare(b.data.term, 'ru'),
+);
+
+const grouped = new Map<string, typeof terms>();
+for (const t of terms) {
+  const first = t.data.term.charAt(0).toUpperCase();
+  const list = grouped.get(first) ?? [];
+  list.push(t);
+  grouped.set(first, list);
+}
+---
+
+<PageLayout
+  title="Глоссарий"
+  description="Определения ключевых терминов курса: Aggregate, Bounded Context, Port, Adapter, Repository, Use Case и других."
+  eyebrow="Справочник"
+  heading="Глоссарий"
+  lead={`${terms.length} терминов с определениями, синонимами и ссылками на первоисточники. Кликайте по слову в любой главе, чтобы попасть сюда.`}
+>
+  <div class="glossary-grid">
+    {[...grouped.entries()].map(([letter, list]) => (
+      <section class="glossary-group">
+        <h2 class="glossary-group__letter mono accent">{letter}</h2>
+        <ul class="glossary-list">
+          {list.map((t) => (
+            <li>
+              <a href={`/glossary/${t.id}/`} class="glossary-item">
+                <span class="glossary-item__term mono">{t.data.term}</span>
+                <span class="glossary-item__short">{t.data.short}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+  </div>
+</PageLayout>
+
+<style>
+  .glossary-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+  }
+
+  .glossary-group__letter {
+    font-size: var(--text-2xl);
+    padding-bottom: var(--space-3);
+    margin-bottom: var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .glossary-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    list-style: none;
+    padding-left: 0;
+  }
+
+  .glossary-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid transparent;
+    border-radius: var(--radius-md);
+    text-decoration: none;
+    color: var(--text-primary);
+    transition: all var(--duration-fast);
+  }
+
+  .glossary-item:hover {
+    border-left-color: var(--accent);
+    text-decoration: none;
+  }
+
+  .glossary-item__term {
+    font-size: var(--text-md);
+    color: var(--text-primary);
+  }
+
+  .glossary-item__short {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    line-height: var(--leading-snug);
+  }
+</style>

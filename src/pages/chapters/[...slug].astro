@@ -1,0 +1,56 @@
+---
+import { getCollection, render } from 'astro:content';
+import ChapterLayout from '../../layouts/ChapterLayout.astro';
+import { findAdjacent, sortChapters } from '../../lib/nav';
+import { estimateReadingTime } from '../../lib/reading-time';
+
+import Callout from '../../components/mdx/Callout.astro';
+import Definition from '../../components/mdx/Definition.astro';
+import Quote from '../../components/mdx/Quote.astro';
+import CodeCompare from '../../components/mdx/CodeCompare.astro';
+import Term from '../../components/mdx/Term.astro';
+import Aside from '../../components/mdx/Aside.astro';
+import Figure from '../../components/mdx/Figure.astro';
+import Steps from '../../components/mdx/Steps.astro';
+import LayerClassifier from '../../components/interactive/LayerClassifier/index.tsx';
+import Quiz from '../../components/interactive/Quiz/index.tsx';
+
+export async function getStaticPaths() {
+  const chapters = await getCollection('chapters');
+  return chapters.map((ch) => ({
+    params: { slug: ch.id },
+    props: { chapter: ch, chapters },
+  }));
+}
+
+const { chapter, chapters } = Astro.props;
+const sorted = sortChapters(chapters);
+const { prev, next } = findAdjacent(sorted, chapter.id);
+const { Content, headings } = await render(chapter);
+const readingTime =
+  chapter.data.reading_time_min ?? estimateReadingTime(chapter.body);
+---
+
+<ChapterLayout
+  chapter={chapter}
+  chapters={sorted}
+  headings={headings}
+  readingTime={readingTime}
+  prev={prev}
+  next={next}
+>
+  <Content
+    components={{
+      Callout,
+      Definition,
+      Quote,
+      CodeCompare,
+      Term,
+      Aside,
+      Figure,
+      Steps,
+      LayerClassifier,
+      Quiz,
+    }}
+  />
+</ChapterLayout>

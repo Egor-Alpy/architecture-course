@@ -1,0 +1,50 @@
+---
+interface Props {
+  caption?: string;
+  label?: string;
+}
+
+const { caption, label } = Astro.props;
+---
+
+<figure class="figure">
+  <div class="figure__body">
+    <slot />
+  </div>
+  {(caption || label) && (
+    <figcaption class="figure__caption">
+      {label && <span class="mono muted">{label}</span>}
+      {caption && <span>{caption}</span>}
+    </figcaption>
+  )}
+</figure>
+
+<style>
+  .figure {
+    margin: var(--space-6) 0;
+    padding: var(--space-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  .figure__body {
+    display: grid;
+    place-items: center;
+  }
+
+  .figure__body :global(svg) {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .figure__caption {
+    display: flex;
+    gap: var(--space-3);
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+</style>

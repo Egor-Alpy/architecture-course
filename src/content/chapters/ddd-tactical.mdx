@@ -1,0 +1,33 @@
+---
+title: 'DDD Tactical: Entity, VO, Aggregate'
+order: 9
+level: 3
+status: draft
+description: 'Tactical patterns DDD: Entity, Value Object, Aggregate, Domain Service. Правила проектирования агрегатов.'
+tldr:
+  - 'Entity — идентичность важнее значений. Value Object — наоборот.'
+  - 'Aggregate — транзакционная граница. Один aggregate — одна транзакция.'
+  - 'Правила Vernon для aggregate: small, reference by ID, eventual consistency между aggregate.'
+  - 'Domain Service — когда логика не помещается ни в одну entity.'
+sources:
+  - evans-ddd
+  - vernon-implementing-ddd
+  - vernon-effective-aggregate-design
+tags: [ddd, tactical, aggregate, entity, value-object]
+---
+
+## В разработке
+
+Готова к волне 3.
+
+Темы:
+
+- Entity vs Value Object: identity vs equality by value.
+- Value Object как замена «примитивам» (примитивная одержимость).
+- Aggregate: root, invariants, transactional boundary.
+- Правила Vernon (Effective Aggregate Design):
+  1. Small aggregates.
+  2. Reference other aggregates by identity.
+  3. Update aggregates eventually consistent.
+- Domain Service, когда без него нельзя.
+- Immutability, конструкторы, factories.

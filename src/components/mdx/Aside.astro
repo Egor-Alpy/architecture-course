@@ -1,0 +1,60 @@
+---
+interface Props {
+  title?: string;
+}
+
+const { title = 'Deep dive' } = Astro.props;
+---
+
+<details class="aside">
+  <summary class="aside__summary">
+    <span class="mono">▸ {title}</span>
+  </summary>
+  <div class="aside__body">
+    <slot />
+  </div>
+</details>
+
+<style>
+  .aside {
+    margin: var(--space-5) 0;
+    padding: var(--space-4) var(--space-5);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  .aside[open] {
+    background: var(--bg-surface);
+  }
+
+  .aside__summary {
+    cursor: pointer;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    list-style: none;
+    user-select: none;
+  }
+
+  .aside__summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .aside[open] .aside__summary {
+    color: var(--accent);
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .aside__body :global(> * + *) {
+    margin-top: var(--space-3);
+  }
+
+  .aside__body :global(p) {
+    color: var(--text-primary);
+    line-height: var(--leading-normal);
+  }
+</style>

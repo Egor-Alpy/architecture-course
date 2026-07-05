@@ -1,0 +1,79 @@
+---
+interface Props {
+  term: string;
+  en?: string;
+  source?: string;
+}
+
+const { term, en, source } = Astro.props;
+---
+
+<div class="definition">
+  <div class="definition__head">
+    <span class="definition__tag mono">Определение</span>
+    <span class="definition__term">
+      <span class="mono">{term}</span>
+      {en && <span class="definition__en muted">({en})</span>}
+    </span>
+  </div>
+  <div class="definition__body">
+    <slot />
+  </div>
+  {source && (
+    <div class="definition__source mono muted">— {source}</div>
+  )}
+</div>
+
+<style>
+  .definition {
+    padding: var(--space-4) var(--space-5);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    margin: var(--space-5) 0;
+  }
+
+  .definition__head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .definition__tag {
+    align-self: flex-start;
+    padding: 0.15em 0.5em;
+    font-size: var(--text-xs);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+  }
+
+  .definition__term {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    font-size: var(--text-xl);
+    color: var(--text-primary);
+  }
+
+  .definition__en {
+    font-family: var(--font-sans);
+    font-size: var(--text-md);
+    font-style: italic;
+  }
+
+  .definition__body :global(p) {
+    line-height: var(--leading-normal);
+    color: var(--text-primary);
+  }
+
+  .definition__source {
+    margin-top: var(--space-3);
+    font-size: var(--text-xs);
+  }
+</style>

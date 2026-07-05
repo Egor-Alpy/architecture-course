@@ -1,0 +1,78 @@
+/*
+ * Shiki output styling — работает с двойной темой (github-dark-default / light).
+ * Astro Shiki по умолчанию использует CSS-переменные для темы.
+ */
+
+.astro-code {
+  background: var(--bg-code) !important;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) 0;
+  margin: var(--space-5) 0;
+  overflow-x: auto;
+  position: relative;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+.astro-code code {
+  display: block;
+  padding: 0 var(--space-5);
+  min-width: max-content;
+}
+
+.astro-code .line {
+  display: block;
+  padding: 0 var(--space-2);
+  border-left: 2px solid transparent;
+  transition: background var(--duration-fast);
+}
+
+/* Shiki notation-highlight: [!code highlight] */
+.astro-code .line.highlighted {
+  background: var(--accent-fade);
+  border-left-color: var(--accent);
+}
+
+/* Shiki notation-diff */
+.astro-code .line.diff.add {
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  border-left-color: var(--accent);
+}
+
+.astro-code .line.diff.remove {
+  background: color-mix(in oklch, var(--danger) 12%, transparent);
+  border-left-color: var(--danger);
+  opacity: 0.75;
+}
+
+.astro-code .line.diff.remove::before {
+  content: '-';
+  color: var(--danger);
+  margin-right: var(--space-2);
+}
+
+.astro-code .line.diff.add::before {
+  content: '+';
+  color: var(--accent);
+  margin-right: var(--space-2);
+}
+
+/* Shiki notation-focus */
+.astro-code:has(.focused) .line:not(.focused) {
+  opacity: 0.4;
+  filter: blur(0.5px);
+  transition: opacity var(--duration-normal);
+}
+
+.astro-code:has(.focused):hover .line:not(.focused) {
+  opacity: 1;
+  filter: none;
+}
+
+/* Inline light theme swap. */
+:root[data-theme='light'] .astro-code,
+:root[data-theme='light'] .astro-code span {
+  background-color: var(--shiki-light-bg) !important;
+  color: var(--shiki-light) !important;
+}

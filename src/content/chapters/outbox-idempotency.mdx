@@ -1,0 +1,30 @@
+---
+title: 'Transactional Outbox и идемпотентность'
+order: 18
+level: 5
+status: draft
+description: 'Dual-write проблема и её решение через Outbox. Idempotency keys, deduplication.'
+tldr:
+  - 'Dual-write без Outbox — самый частый источник рассинхронизации в микросервисах.'
+  - 'Outbox: событие пишется в ту же БД, в ту же транзакцию, публикуется relay-worker.'
+  - 'Idempotency key на consumer-стороне гарантирует, что переотправка не создаст дубль.'
+  - '"Exactly once delivery" не существует. Есть "at-least-once + idempotent processing".'
+sources:
+  - richardson-microservices
+  - kleppmann-ddia
+  - microservices-io
+tags: [outbox, idempotency, delivery, dual-write]
+---
+
+## В разработке
+
+Готова к волне 5.
+
+Темы:
+
+- Dual-write anti-pattern: подробный разбор сценариев падения.
+- Outbox: таблица, poller, publisher.
+- Полироли: transactional log-tail (Debezium), polling, hybrid.
+- Idempotency: on consumer, natural keys, dedup table.
+- Пример на SQLAlchemy async + FastStream: полный поток.
+- Разбор из нашего case study — где именно бы помог Outbox.
