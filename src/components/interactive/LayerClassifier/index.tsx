@@ -1,27 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  KeyboardSensor,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-} from '@dnd-kit/core';
+import { useEffect, useMemo, useState, type DragEvent } from 'react';
 import { LAYERS, type Card, type Layer, type LayerInfo } from './types';
 import { DEFAULT_CARDS } from './data';
 import styles from './styles.module.css';
 
+/*
+ * Native HTML5 drag-n-drop. Стабильно во всех современных браузерах,
+ * ноль зависимостей от dnd-библиотек.
+ */
+
 type CardMap = Record<string, Layer | 'pool'>;
+type ZoneId = Layer | 'pool';
 
 interface Props {
   id?: string;
 }
 
 const STORAGE_KEY_PREFIX = 'ac:layer-classifier:';
+const DATA_KEY = 'application/x-card-id';
 
 function loadState(id: string): CardMap | null {
   try {
@@ -50,15 +45,9 @@ export default function LayerClassifier({ id = 'default' }: Props) {
     return initial;
   });
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [overZone, setOverZone] = useState<ZoneId | null>(null);
   const [checked, setChecked] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 6 },
-    }),
-    useSensor(KeyboardSensor),
-  );
 
   useEffect(() => {
     const saved = loadState(id);
@@ -70,13 +59,8 @@ export default function LayerClassifier({ id = 'default' }: Props) {
     if (hydrated) saveState(id, placement);
   }, [id, placement, hydrated]);
 
-  const activeCard = useMemo(
-    () => cards.find((c) => c.id === activeId) ?? null,
-    [activeId, cards],
-  );
-
-  const cardsByLocation: Record<string, Card[]> = useMemo(() => {
-    const groups: Record<string, Card[]> = {
+  const cardsByLocation: Record<ZoneId, Card[]> = useMemo(() => {
+    const groups: Record<ZoneId, Card[]> = {
       pool: [],
       domain: [],
       application: [],
@@ -84,7 +68,7 @@ export default function LayerClassifier({ id = 'default' }: Props) {
       interface: [],
     };
     for (const c of cards) {
-      const loc = placement[c.id] ?? 'pool';
+      const loc = (placement[c.id] ?? 'pool') as ZoneId;
       groups[loc].push(c);
     }
     return groups;
@@ -103,17 +87,39 @@ export default function LayerClassifier({ id = 'default' }: Props) {
     return { placed, correct, total: cards.length };
   }, [cards, placement]);
 
-  const handleDragStart = (e: DragStartEvent) => {
-    setActiveId(e.active.id as string);
+  const handleCardDragStart = (e: DragEvent<HTMLDivElement>, cardId: string) => {
+    e.dataTransfer.setData(DATA_KEY, cardId);
+    e.dataTransfer.effectAllowed = 'move';
+    setActiveId(cardId);
   };
 
-  const handleDragEnd = (e: DragEndEvent) => {
+  const handleCardDragEnd = () => {
     setActiveId(null);
-    const overId = e.over?.id as string | undefined;
-    const cardId = e.active.id as string;
-    if (!overId) return;
+    setOverZone(null);
+  };
+
+  const handleZoneDragOver = (e: DragEvent<HTMLDivElement>, zone: ZoneId) => {
+    if (!activeId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (overZone !== zone) setOverZone(zone);
+  };
+
+  const handleZoneDragLeave = (e: DragEvent<HTMLDivElement>, zone: ZoneId) => {
+    // Ignore leave events that go to child elements — only reset on real exit.
+    const related = e.relatedTarget as Node | null;
+    if (related && e.currentTarget.contains(related)) return;
+    setOverZone((prev) => (prev === zone ? null : prev));
+  };
+
+  const handleZoneDrop = (e: DragEvent<HTMLDivElement>, zone: ZoneId) => {
+    e.preventDefault();
+    const cardId = e.dataTransfer.getData(DATA_KEY);
+    if (!cardId) return;
     setChecked(false);
-    setPlacement((prev) => ({ ...prev, [cardId]: overId as Layer | 'pool' }));
+    setPlacement((prev) => ({ ...prev, [cardId]: zone }));
+    setActiveId(null);
+    setOverZone(null);
   };
 
   const reset = () => {
@@ -144,26 +150,36 @@ export default function LayerClassifier({ id = 'default' }: Props) {
         </div>
       </div>
 
-      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-        <div className={styles.grid}>
-          <PoolZone cards={cardsByLocation.pool} checked={checked} activeId={activeId} />
-          <div className={styles.bins}>
-            {LAYERS.map((layer) => (
-              <BinZone
-                key={layer.id}
-                layer={layer}
-                cards={cardsByLocation[layer.id]}
-                checked={checked}
-                activeId={activeId}
-              />
-            ))}
-          </div>
+      <div className={styles.grid}>
+        <PoolZone
+          cards={cardsByLocation.pool}
+          checked={checked}
+          activeId={activeId}
+          isOver={overZone === 'pool'}
+          onDragStart={handleCardDragStart}
+          onDragEnd={handleCardDragEnd}
+          onZoneDragOver={handleZoneDragOver}
+          onZoneDragLeave={handleZoneDragLeave}
+          onZoneDrop={handleZoneDrop}
+        />
+        <div className={styles.bins}>
+          {LAYERS.map((layer) => (
+            <BinZone
+              key={layer.id}
+              layer={layer}
+              cards={cardsByLocation[layer.id]}
+              checked={checked}
+              activeId={activeId}
+              isOver={overZone === layer.id}
+              onDragStart={handleCardDragStart}
+              onDragEnd={handleCardDragEnd}
+              onZoneDragOver={handleZoneDragOver}
+              onZoneDragLeave={handleZoneDragLeave}
+              onZoneDrop={handleZoneDrop}
+            />
+          ))}
         </div>
-
-        <DragOverlay dropAnimation={null}>
-          {activeCard ? <CardFloating card={activeCard} /> : null}
-        </DragOverlay>
-      </DndContext>
+      </div>
 
       <div className={styles.controls}>
         <button
@@ -190,21 +206,38 @@ export default function LayerClassifier({ id = 'default' }: Props) {
   );
 }
 
+interface ZoneHandlers {
+  onDragStart: (e: DragEvent<HTMLDivElement>, cardId: string) => void;
+  onDragEnd: () => void;
+  onZoneDragOver: (e: DragEvent<HTMLDivElement>, zone: ZoneId) => void;
+  onZoneDragLeave: (e: DragEvent<HTMLDivElement>, zone: ZoneId) => void;
+  onZoneDrop: (e: DragEvent<HTMLDivElement>, zone: ZoneId) => void;
+}
+
 function PoolZone({
   cards,
   checked,
   activeId,
+  isOver,
+  onDragStart,
+  onDragEnd,
+  onZoneDragOver,
+  onZoneDragLeave,
+  onZoneDrop,
 }: {
   cards: Card[];
   checked: boolean;
   activeId: string | null;
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id: 'pool' });
+  isOver: boolean;
+} & ZoneHandlers) {
   return (
     <div
-      ref={setNodeRef}
       className={`${styles.pool} ${isOver ? styles.poolOver : ''}`}
       aria-label="Карточки, которые ещё не размещены"
+      data-zone="pool"
+      onDragOver={(e) => onZoneDragOver(e, 'pool')}
+      onDragLeave={(e) => onZoneDragLeave(e, 'pool')}
+      onDrop={(e) => onZoneDrop(e, 'pool')}
     >
       <div className={styles.zoneHead}>
         <span className={styles.zoneOrder}>00</span>
@@ -222,6 +255,8 @@ function PoolZone({
               checked={checked}
               placed={false}
               isBeingDragged={activeId === c.id}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
             />
           ))
         )}
@@ -235,18 +270,27 @@ function BinZone({
   cards,
   checked,
   activeId,
+  isOver,
+  onDragStart,
+  onDragEnd,
+  onZoneDragOver,
+  onZoneDragLeave,
+  onZoneDrop,
 }: {
   layer: LayerInfo;
   cards: Card[];
   checked: boolean;
   activeId: string | null;
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id: layer.id });
+  isOver: boolean;
+} & ZoneHandlers) {
   return (
     <div
-      ref={setNodeRef}
       className={`${styles.bin} ${isOver ? styles.binOver : ''}`}
+      data-zone={layer.id}
       data-layer={layer.id}
+      onDragOver={(e) => onZoneDragOver(e, layer.id)}
+      onDragLeave={(e) => onZoneDragLeave(e, layer.id)}
+      onDrop={(e) => onZoneDrop(e, layer.id)}
     >
       <div className={styles.zoneHead}>
         <span className={styles.zoneOrder}>{layer.short}</span>
@@ -266,6 +310,8 @@ function BinZone({
               placed
               layer={layer.id}
               isBeingDragged={activeId === c.id}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
             />
           ))
         )}
@@ -280,22 +326,25 @@ function DraggableCard({
   placed,
   layer,
   isBeingDragged,
+  onDragStart,
+  onDragEnd,
 }: {
   card: Card;
   checked: boolean;
   placed: boolean;
   layer?: Layer;
   isBeingDragged: boolean;
+  onDragStart: (e: DragEvent<HTMLDivElement>, cardId: string) => void;
+  onDragEnd: () => void;
 }) {
-  const { attributes, listeners, setNodeRef } = useDraggable({ id: card.id });
   const isCorrect = checked && placed && layer === card.correct;
   const isWrong = checked && placed && layer !== card.correct;
 
   return (
     <div
-      ref={setNodeRef}
-      {...listeners}
-      {...attributes}
+      draggable
+      onDragStart={(e) => onDragStart(e, card.id)}
+      onDragEnd={onDragEnd}
       className={`${styles.card} ${isBeingDragged ? styles.cardDragging : ''} ${
         isCorrect ? styles.cardOk : ''
       } ${isWrong ? styles.cardBad : ''}`}
@@ -320,18 +369,6 @@ function DraggableCard({
           <p className={styles.cardExplain}>{card.explanation}</p>
         </div>
       )}
-    </div>
-  );
-}
-
-function CardFloating({ card }: { card: Card }) {
-  return (
-    <div className={`${styles.card} ${styles.cardFloating}`}>
-      <div className={styles.cardBody}>
-        <pre className={styles.code}>
-          <code>{card.code}</code>
-        </pre>
-      </div>
     </div>
   );
 }

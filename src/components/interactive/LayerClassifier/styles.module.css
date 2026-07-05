@@ -180,19 +180,8 @@
     opacity var(--duration-fast);
   user-select: none;
   -webkit-user-select: none;
-  touch-action: none;
   position: relative;
-  pointer-events: auto;
   overflow: hidden;
-}
-
-/*
- * pointer-events НЕ наследуется в CSS автоматически. Явно отключаем
- * pointer-события на всех потомках, иначе <pre> перехватывает pointerdown
- * (text selection) и @dnd-kit не активируется.
- */
-.card * {
-  pointer-events: none;
 }
 
 .card:active {
@@ -205,7 +194,8 @@
 }
 
 .cardDragging {
-  opacity: 0.25;
+  opacity: 0.3;
+  border-style: dashed;
 }
 
 .cardOk {

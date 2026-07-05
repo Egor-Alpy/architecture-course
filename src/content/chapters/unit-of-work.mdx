@@ -2,27 +2,451 @@
 title: 'Unit of Work'
 order: 13
 level: 4
-status: draft
-description: 'Как управлять транзакциями явно. UoW в SQLAlchemy async. Nested transactions, savepoints.'
+status: published
+description: 'Управление транзакциями явно. AsyncSession как UoW. Nested transactions. Где живёт транзакция — use case, не repository.'
 tldr:
-  - 'Unit of Work — объект, отслеживающий изменения и координирующий commit.'
-  - 'В SQLAlchemy AsyncSession = UoW. В других стеках может понадобиться собственный.'
-  - 'Одна транзакция = один use case. Не короче.'
-  - 'Nested transactions через savepoints — редко нужны, но важно понимать, что это.'
+  - 'Unit of Work — объект, отслеживающий изменения aggregate за одну бизнес-операцию и координирующий commit.'
+  - 'В SQLAlchemy AsyncSession = UoW. Отдельная обёртка обычно не нужна.'
+  - 'Одна транзакция = один use case. Границей владеет application service, не repository.'
+  - 'Savepoints — редкий инструмент, но важно понимать, что это.'
 sources:
   - fowler-poeaa
   - vernon-implementing-ddd
-tags: [unit-of-work, transactions, persistence]
+  - percival-cosmic-python
+  - khorikov-unit-testing
+tags: [unit-of-work, transactions, persistence, uow]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 4. Расширяет главу Repository.
+## Зачем эта глава
 
-Темы:
+В [главе Repository](/chapters/repository-pattern/) мы упомянули: транзакция живёт в use case, не в repository. Здесь — почему это так, как оформить, где границы, что делать с nested-случаями и как это ложится на SQLAlchemy async.
 
-- UoW в PoEAA: change tracking + coordinated commit.
-- AsyncSession как реализация UoW.
-- Where does UoW live: use case, not repository.
-- Nested transactions через savepoints.
-- Isolation levels: когда важно, когда нет.
+Unit of Work — не «ещё один паттерн, чтобы усложнить». Это ответ на конкретную боль: **одна бизнес-операция изменяет несколько aggregate. Как их сохранить атомарно?**
+
+## Что такое Unit of Work
+
+<Definition term="Unit of Work" en="единица работы" source="Fowler, PoEAA, 2002">
+Объект, который отслеживает изменения в набор бизнес-объектов за одну логическую операцию и координирует запись изменений и разрешение конкурентных проблем.
+</Definition>
+
+Три задачи:
+
+<Steps>
+<>
+**Change tracking.** Знать, какие aggregate загружены, какие изменены, какие добавлены, какие удалены.
+</>
+<>
+**Coordinated commit.** Вписать все изменения в одну транзакцию БД. Либо все, либо ничего.
+</>
+<>
+**Concurrency control.** Optimistic locking, версии, обнаружение конфликтов.
+</>
+</Steps>
+
+В большинстве современных ORM UoW реализован в самом фреймворке.
+
+## SQLAlchemy AsyncSession как UoW
+
+<Quote author="SQLAlchemy Documentation" source="Session Basics">
+The Session begins in a mostly stateless form. Once queries are issued or other objects are persisted with it, it requests a connection resource from an Engine that is associated with the Session, and then establishes a transaction on that connection.
+</Quote>
+
+`AsyncSession` **уже** является Unit of Work:
+
+- **Change tracking** через identity map.
+- **Coordinated commit** через `session.commit()`.
+- **Concurrency control** — через `version_id_col` и optimistic locking (опционально).
+
+Дополнительный слой UoW нужен, если:
+
+- Хотите инкапсулировать транзакцию от use case (чтобы use case не знал про `AsyncSession`).
+- Работаете сразу с несколькими источниками (SQLAlchemy + Redis + Kafka).
+- Строите Domain Events + Outbox, где нужен явный контроль момента commit.
+
+Для 90% случаев достаточно `AsyncSession` напрямую или тонкой обёртки `UnitOfWork`.
+
+## Как правильно: UoW обёртка
+
+```python title="app/application/ports/unit_of_work.py"
+class UnitOfWork(Protocol):
+    """Явная граница транзакции."""
+
+    async def __aenter__(self) -> 'UnitOfWork': ...
+    async def __aexit__(self, exc_type, exc, tb) -> None: ...
+    async def commit(self) -> None: ...
+    async def rollback(self) -> None: ...
+```
+
+```python title="app/infrastructure/db/sqlalchemy_uow.py"
+class SqlAlchemyUnitOfWork:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+        self._session: AsyncSession | None = None
+
+    @property
+    def session(self) -> AsyncSession:
+        if self._session is None:
+            raise RuntimeError('UoW not active — use async with')
+        return self._session
+
+    async def __aenter__(self) -> 'SqlAlchemyUnitOfWork':
+        self._session = self._session_factory()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        try:
+            if exc_type is None:
+                await self._session.commit()      # [!code highlight]
+            else:
+                await self._session.rollback()    # [!code highlight]
+        finally:
+            await self._session.close()
+            self._session = None
+```
+
+Use case:
+
+```python title="app/application/place_order.py"
+class PlaceOrderCommandHandler:
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepositoryPort,
+        events: OutboxPort,
+    ) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._events = events
+
+    async def execute(self, cmd: PlaceOrderCommand) -> OrderId:
+        async with self._uow:                              # [!code highlight]
+            order = Order.place(cmd)
+            await self._orders.save(order)
+            for event in order.pull_events():
+                await self._events.append(event)
+            return order.id
+        # commit по выходу — атомарно
+```
+
+Repository не создаёт транзакции — использует `session` из UoW.
+
+## Как правильно: без обёртки
+
+Часто UoW-обёртка избыточна. `AsyncSession` инжектится напрямую, использование `async with session.begin()` даёт всё то же самое:
+
+```python title="app/application/place_order.py"
+class PlaceOrderCommandHandler:
+    def __init__(
+        self,
+        session: AsyncSession,
+        orders: OrderRepositoryPort,
+        events: OutboxPort,
+    ) -> None:
+        self._session = session
+        self._orders = orders
+        self._events = events
+
+    async def execute(self, cmd: PlaceOrderCommand) -> OrderId:
+        async with self._session.begin():                  # [!code highlight]
+            order = Order.place(cmd)
+            await self._orders.save(order)
+            for event in order.pull_events():
+                await self._events.append(event)
+            return order.id
+```
+
+Плюсы: меньше кода, прямее.
+Минусы: application service знает про SQLAlchemy. Тестируемость через in-memory repository теряется (нужен in-memory session).
+
+**Выбор:**
+- Нужна абстракция от ORM для тестов → отдельный `UnitOfWork` Port.
+- Работаем на одном стеке, тесты через SQLite in-memory → `AsyncSession` напрямую.
+
+## Границы транзакции: одна на use case
+
+Правило: **одна бизнес-операция = одна транзакция**. Не короче, не длиннее.
+
+<Callout kind="insight" title="Почему не короче">
+Дробление транзакции на две = потеря атомарности. Если между ними падение — данные в промежуточном состоянии, которое не описано инвариантами.
+
+Пример: сохранили Order, потом отдельно Outbox event. Между ними падение. Order сохранён, event — нет. Consumer никогда не узнает.
+</Callout>
+
+<Callout kind="pitfall" title="Почему не длиннее">
+Расширение транзакции на несколько use case'ов = длинный lock. Другие пользователи ждут. При росте нагрузки — контенция.
+
+Пример: use case открывает транзакцию, вызывает внешний API (2 секунды), закрывает. Всё время API работает — держится lock. Плохо.
+</Callout>
+
+Практический принцип:
+
+<Steps>
+<>
+**Всё, что должно быть атомарно** — в одну транзакцию.
+</>
+<>
+**Всё, что может быть eventual** (события, side effects) — отдельно через Outbox или отдельные транзакции.
+</>
+<>
+**Никаких внешних вызовов внутри транзакции.** HTTP, RPC, ожидание другого сервиса — до или после.
+</>
+</Steps>
+
+## Nested transactions и savepoints
+
+Иногда нужно выполнить блок операций так, что при ошибке откатится только этот блок, а не вся транзакция.
+
+Пример: в use case есть best-effort операция — попытаться обновить кэш, если не получилось — не страшно.
+
+**Savepoint** — точка внутри транзакции, к которой можно откатиться, не откатывая всё.
+
+```python
+async with session.begin():
+    order = Order.place(cmd)
+    await orders.save(order)
+
+    async with session.begin_nested():             # [!code highlight]
+        try:
+            await cache.update(order)
+        except CacheError:
+            # savepoint откатится, но основная транзакция продолжается
+            logger.warning('cache update failed, continuing')
+```
+
+Использование savepoint нужно редко. Если понадобилось — обычно это признак, что операция должна была быть отдельной транзакцией.
+
+<Aside title="Distributed transactions — не для этого курса">
+Два-phase commit (2PC), XA-транзакции — механизмы для атомарных операций через несколько ресурсов (например, БД + очередь сообщений).
+
+В современных микросервисах их избегают: сложные, дорогие, плохо масштабируются. Замена — [Outbox pattern](/chapters/outbox-idempotency/) и [Sagas](/chapters/sagas/).
+
+Не используйте 2PC без веских причин.
+</Aside>
+
+## Optimistic Locking
+
+Одна транзакция изменяет `Order`. Пока она работает, другой пользователь читает того же `Order`, изменяет и сохраняет. Кто выиграет? В типичной transaction — второй. Первый молча теряется.
+
+Optimistic Locking: каждый aggregate имеет **версию**. При save проверяем, не изменилась ли версия. Если да — конфликт, бросаем ошибку.
+
+```python
+from sqlalchemy.orm import mapped_column
+
+class OrderRow(Base):
+    __tablename__ = 'orders'
+    __mapper_args__ = {'version_id_col': 'version'}   # [!code highlight]
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int]                              # [!code highlight]
+    total: Mapped[Decimal]
+    ...
+```
+
+SQLAlchemy автоматически:
+- инкрементирует `version` при save.
+- добавляет `WHERE version = ?` в UPDATE.
+- бросает `StaleDataError`, если WHERE не нашёл строку (значит версия была изменена другим процессом).
+
+Use case ловит и повторяет:
+
+```python
+async def execute(self, cmd):
+    for attempt in range(3):
+        try:
+            async with self._uow:
+                order = await self._orders.find_by_id(cmd.order_id)
+                order.apply(cmd)
+                await self._orders.save(order)
+                return
+        except StaleDataError:
+            if attempt == 2:
+                raise
+            continue
+```
+
+Optimistic ≠ pessimistic (row-level lock). Pessimistic — блокирует строку при чтении. Работает, но плохо масштабируется — очередь ожиданий.
+
+## Как не надо
+
+### 1. Транзакция внутри Repository
+
+```python bad
+class PostgresOrderRepository:
+    def __init__(self, session_factory: async_sessionmaker) -> None:
+        self._session_factory = session_factory
+
+    async def save(self, order: Order) -> None:
+        async with self._session_factory() as session:    # [!code highlight]
+            async with session.begin():                   # [!code highlight]
+                # ... save
+```
+
+Repository открывает свою транзакцию. Нельзя объединить `orders.save + outbox.append` в одну транзакцию — они в разных session'ах.
+
+Правильно: session инжектится в repository, транзакцию открывает use case через UoW или `session.begin()`.
+
+### 2. Транзакция включает внешний вызов
+
+```python bad
+async def execute(self, cmd):
+    async with self._session.begin():
+        order = await self._orders.find_by_id(cmd.id)
+        confirmation = await self._payment_api.charge(order)   # !!    # [!code highlight]
+        order.mark_paid(confirmation.id)
+        await self._orders.save(order)
+```
+
+HTTP-вызов к платёжной системе — секунды. Всё это время БД держит lock на `orders`. При росте нагрузки — контенция и timeouts.
+
+Правильно:
+1. **До транзакции** — вызов API, получить confirmation.
+2. **В транзакции** — обновление aggregate.
+
+Или (лучше для платежей): двухфазный подход — резервируем в БД, вызываем API, подтверждаем в БД (два отдельных транзакции + saga).
+
+### 3. Транзакция на несколько use case'ов
+
+```python bad
+async def bulk_endpoint(commands: list[Command], session: AsyncSession):
+    async with session.begin():                             # !!
+        for cmd in commands:
+            await handler.execute(cmd, session)             # [!code highlight]
+```
+
+Внешний код открыл транзакцию, каждый use case работает в её контексте. Проблемы:
+- Один use case падает — все откатываются.
+- Внутренние use case'ы теряют независимость.
+- Границы становятся расплывчатыми.
+
+Правильно: каждый use case — своя транзакция. При bulk-обработке — по одному, с явной обработкой ошибок.
+
+### 4. Собственный UoW-класс над ORM без надобности
+
+```python bad
+class UnitOfWork:
+    def __init__(self, session):
+        self.session = session
+        self._changes = []                          # [!code highlight]
+
+    def register_new(self, obj):
+        self._changes.append(('new', obj))
+
+    def register_dirty(self, obj):
+        self._changes.append(('dirty', obj))
+
+    async def commit(self):
+        for action, obj in self._changes:
+            ...
+```
+
+Дублирование identity map SQLAlchemy. Overhead без пользы.
+
+Правильно: тонкая обёртка (только `__aenter__`/`__aexit__`/`commit`/`rollback`) или прямое использование `session.begin()`.
+
+## Trade-offs
+
+| Ситуация | UoW-обёртка | AsyncSession напрямую |
+|--|--|--|
+| Один стек, тесты с SQLite in-memory | | ✓ |
+| Абстракция для in-memory тестов | ✓ | |
+| Несколько источников (SQLAlchemy + Redis) | ✓ | |
+| Простой CRUD | | ✓ |
+| DDD + Domain Events + Outbox | ✓ | (можно и так) |
+
+## В твоём же коде
+
+Анонимизированный микросервис хранит транзакцию внутри репозитория:
+
+```python
+class PostgresItemRepository:
+    def __init__(self, session_factory):
+        self._session_factory = session_factory
+
+    async def update_normalized_data(self, ...):
+        async with self._session_factory() as session:
+            async with session.begin():
+                ...
+```
+
+Проблемы:
+1. **Нельзя объединить `update_normalized_data` с `outbox.append(event)`** в одну транзакцию.
+2. **Каждый вызов метода = новая session.** Оверхэд соединения. При высокой нагрузке — плохо.
+3. **Use case не контролирует границу транзакции.**
+
+Рефакторинг: `AsyncSession` инжектится (через Dishka `Scope.REQUEST` в handler'е), use case открывает `async with session.begin()`, repository использует уже открытую session.
+
+## Дальнейшее чтение
+
+- **Martin Fowler.** *Patterns of Enterprise Application Architecture.* Chapter 11 — Unit of Work.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Chapter 10 — Aggregates + transaction boundaries.
+- **Harry Percival, Bob Gregory.** *Architecture Patterns with Python.* Chapter 6 — Unit of Work Pattern. Бесплатно на [cosmicpython.com](https://www.cosmicpython.com/).
+- **SQLAlchemy Docs.** [*Session Basics.*](https://docs.sqlalchemy.org/en/20/orm/session_basics.html) Официальная документация.
+- **Chris Richardson.** *Microservices Patterns.* Обсуждение distributed transactions, saga vs 2PC.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'unit-of-work',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Кто должен управлять границами транзакции?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Repository — он ближе всех к БД', correct: false, explanation: 'Тогда нельзя объединить несколько репозиториев в одну транзакцию.' },
+          { id: 'b', label: 'Application service (use case) через Unit of Work', correct: true, explanation: 'Верно. Границей владеет тот, кто знает бизнес-операцию.' },
+          { id: 'c', label: 'HTTP middleware', correct: false, explanation: 'Транспортный слой не знает про бизнес-операции.' },
+          { id: 'd', label: 'DI-контейнер', correct: false, explanation: 'DI не про транзакции.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Правило «одна бизнес-операция = одна транзакция» означает...',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Не дробить на две транзакции — потеряете атомарность', correct: true, explanation: 'Верно.' },
+          { id: 'b', label: 'Не растягивать на несколько use case\'ов', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'Не включать внешние HTTP-вызовы в транзакцию', correct: true, explanation: 'Верно. Иначе долгий lock.' },
+          { id: 'd', label: 'Обязательно использовать 2PC для микросервисов', correct: false, explanation: 'Наоборот, 2PC избегают.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'AsyncSession в SQLAlchemy — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Просто соединение с БД', correct: false, explanation: 'Не просто соединение.' },
+          { id: 'b', label: 'Реализация Unit of Work: identity map + change tracking + commit', correct: true, explanation: 'Верно. Отдельный UoW-класс часто избыточен.' },
+          { id: 'c', label: 'Асинхронный аналог cursor\'а', correct: false, explanation: 'Cursor — низкоуровневое, session — высокоуровневое.' },
+          { id: 'd', label: 'Проксирование HTTP-запросов', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Optimistic locking по сравнению с pessimistic:',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Быстрее блокирует строки', correct: false, explanation: 'Наоборот, не блокирует.' },
+          { id: 'b', label: 'Не блокирует строку при чтении, проверяет версию при save; конфликт → повтор', correct: true, explanation: 'Верно. Хорошо масштабируется, но нужна логика retry.' },
+          { id: 'c', label: 'Работает только с NoSQL', correct: false, explanation: 'Мимо.' },
+          { id: 'd', label: 'Не поддерживается SQLAlchemy', correct: false, explanation: 'Поддерживается через version_id_col.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Почему транзакция не должна включать внешний HTTP-вызов?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'HTTP запрещён в БД', correct: false, explanation: 'Технически возможен, но плох.' },
+          { id: 'b', label: 'Долгая транзакция держит locks, что при росте нагрузки приводит к контенции', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'HTTP-клиент не поддерживает транзакции', correct: false, explanation: 'Не про это.' },
+          { id: 'd', label: 'Транзакция не может пережить перезапуск сервиса', correct: false, explanation: 'Не главная причина.' },
+        ],
+      },
+    ],
+  }}
+/>

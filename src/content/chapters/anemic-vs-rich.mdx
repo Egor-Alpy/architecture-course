@@ -2,28 +2,382 @@
 title: 'Anemic vs Rich Domain Model'
 order: 15
 level: 4
-status: draft
-description: 'Fowler о анемичной модели. Когда rich model нужна, когда достаточно process-oriented.'
+status: published
+description: 'Fowler о анемичной модели. Когда rich model нужна, когда достаточно process-oriented. Как эволюционировать от anemic к rich.'
 tldr:
-  - 'Anemic Domain Model — Fowler назвал это антипаттерном в 2003. Данные без поведения.'
-  - 'Rich Domain — методы, инкапсулирующие инварианты, живут в entity.'
-  - 'Anemic оправдан для сервисов-оркестраторов без собственных правил.'
-  - 'Не бывает «частично rich» — либо инвариант защищён, либо нет.'
+  - 'Anemic Domain Model — данные без поведения. Fowler назвал антипаттерном в 2003.'
+  - 'Rich Domain — инварианты внутри aggregate. Никаких публичных сеттеров, только методы бизнес-операций.'
+  - 'Anemic оправдан для сервисов-оркестраторов и простого CRUD без правил.'
+  - 'Переход anemic → rich — постепенный. Один инвариант, один метод за коммит.'
 sources:
   - fowler-anemic-domain-model
   - evans-ddd
   - vernon-implementing-ddd
-tags: [anemic, rich, domain-model]
+  - khorikov-unit-testing
+tags: [anemic, rich, domain-model, ddd, tactical]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 4.
+## Что такое Anemic Domain Model
 
-Темы:
+<Quote author="Martin Fowler" source="AnemicDomainModel" year={2003}>
+The fundamental horror of this anti-pattern is that it's so contrary to the basic idea of object-oriented design; which is to combine data and process together.
+</Quote>
 
-- Fowler 2003: почему anemic domain — антипаттерн.
-- Что такое rich domain: инварианты внутри aggregate.
-- Как выглядит правильный `Order.confirm()` вместо `OrderService.confirm(order)`.
-- Когда anemic оправдан (сервис-оркестратор, ETL, простой CRUD).
-- «Живой» пример: наш микросервис с пустой domain/ — обсуждение как в главе 06.
+Классический пример:
+
+```python bad
+@dataclass
+class Order:
+    id: int
+    customer_id: int
+    total: Decimal
+    status: str          # !! просто строка, никаких инвариантов          # [!code highlight]
+    lines: list
+
+class OrderService:
+    def confirm_order(self, order_id: int) -> None:                       # [!code highlight]
+        order = self.repo.find(order_id)
+        if order.status != 'pending':
+            raise ValueError('cannot confirm')
+        order.total = sum(l.total for l in order.lines)
+        order.status = 'confirmed'
+        self.repo.save(order)
+
+    def cancel_order(self, order_id: int, reason: str) -> None:           # [!code highlight]
+        order = self.repo.find(order_id)
+        if order.status == 'cancelled':
+            raise ValueError('already cancelled')
+        order.status = 'cancelled'
+        order.cancel_reason = reason
+        self.repo.save(order)
+```
+
+Всё логично на первый взгляд:
+- `Order` — данные.
+- `OrderService` — процедуры над данными.
+
+Но это **процедурный код в OOP-обёртке**. `OrderService` мог бы быть модулем с функциями — эффект тот же. Никакого OOP-encapsulation.
+
+## Почему это антипаттерн (по Fowler)
+
+<Steps>
+<>
+**Инварианты не защищены.** `order.status = 'cancelled'` можно установить откуда угодно, без проверки. Через полгода найдётся код, который делает это без соблюдения инвариантов.
+</>
+<>
+**Логика размазана.** Три разных use case проверяют «нельзя дважды подтвердить». Один из них забыл — баг.
+</>
+<>
+**Тесты требуют настраивать инфраструктуру.** Проверить бизнес-правило «нельзя подтвердить cancelled» → создать `OrderService` с моками repository, event bus.
+</>
+<>
+**Нарушение SRP.** `OrderService` растёт при добавлении новых операций. К году там 30 методов.
+</>
+</Steps>
+
+## Rich Domain Model
+
+Тот же пример rich-моделью:
+
+```python title="app/domain/order.py"
+class OrderStatus(Enum):
+    PENDING = 'pending'
+    CONFIRMED = 'confirmed'
+    CANCELLED = 'cancelled'
+
+@dataclass
+class Order:
+    id: OrderId
+    customer_id: CustomerId
+    _lines: list[OrderLine] = field(default_factory=list)
+    status: OrderStatus = OrderStatus.PENDING
+    cancel_reason: str | None = None
+    _events: list[DomainEvent] = field(default_factory=list)
+
+    @property
+    def total(self) -> Money:
+        return sum((line.total for line in self._lines), start=Money.zero('RUB'))
+
+    def add_line(self, product_id: ProductId, quantity: int, unit_price: Money) -> None:
+        if self.status is not OrderStatus.PENDING:
+            raise DomainError('cannot modify non-pending order')
+        if quantity <= 0:
+            raise DomainError('quantity must be positive')
+        self._lines.append(OrderLine(product_id, quantity, unit_price))
+
+    def confirm(self) -> None:
+        if self.status is not OrderStatus.PENDING:
+            raise DomainError(f'cannot confirm order in state {self.status}')
+        if not self._lines:
+            raise DomainError('cannot confirm empty order')
+        self.status = OrderStatus.CONFIRMED
+        self._events.append(OrderConfirmed(order_id=self.id))
+
+    def cancel(self, reason: str) -> None:
+        if self.status is OrderStatus.CANCELLED:
+            raise DomainError('already cancelled')
+        if not reason:
+            raise DomainError('cancel reason is required')
+        self.status = OrderStatus.CANCELLED
+        self.cancel_reason = reason
+        self._events.append(OrderCancelled(order_id=self.id, reason=reason))
+
+    def pull_events(self) -> list[DomainEvent]:
+        events, self._events = self._events, []
+        return events
+```
+
+Что здесь:
+
+- **Setter'ов нет.** `status` меняется только через `confirm/cancel`.
+- **Инварианты локальны.** Правило «нельзя подтвердить cancelled» — внутри `confirm()`. Никакой use case не может обойти.
+- **Тесты — unit.** `Order.confirm()` тестируется без БД, без моков.
+- **События собираются.** Rich model — не только data + methods, но и integration с event-driven.
+
+## Границы Rich Domain
+
+Rich Model — не «каждая переменная должна быть private». Это **инварианты защищены**. Всё остальное — детали.
+
+<Callout kind="insight" title="Тест: правильная ли rich model?">
+Задайте вопрос: **можно ли извне поставить объект в невалидное состояние?**
+
+Если да — model анемична (даже если методы есть). Если нет — rich.
+
+Пример: у `Order` есть метод `confirm()`, но также публичный `status = OrderStatus`. Извне можно `order.status = OrderStatus.CANCELLED`, обойдя `cancel()`. Model частично rich — не работает.
+</Callout>
+
+## Когда Anemic оправдан
+
+**Anemic — не всегда антипаттерн.** Fowler критикует его как «default choice для сложного домена». Но есть контексты, где он честнее:
+
+<Steps>
+<>
+**Сервис-оркестратор.** Микросервис-«клей», который получает событие, вызывает 2-3 API, сохраняет, публикует. Собственных инвариантов нет. Всё, что делает — координация. Rich model была бы декорацией.
+</>
+<>
+**ETL / data pipeline.** Читаем из источника, трансформируем, пишем в целевой store. Данные — «сырые». Rich model добавила бы церемонию без пользы.
+</>
+<>
+**Простой CRUD.** Форма пользователя, сохранение, отображение. Никаких правил. Rich model — overengineering.
+</>
+<>
+**Прототип, MVP.** Скорость важнее чистоты. Через 3 месяца, когда появятся инварианты, — можно рефакторить.
+</>
+</Steps>
+
+## Rich не значит DDD
+
+Rich Model — техника OOP, введена Booch/Meyer до DDD. Можно писать rich model без всякого DDD, если домен не сложный.
+
+DDD добавляет:
+- Ubiquitous Language,
+- Aggregates и Aggregate Roots,
+- Domain Services,
+- Domain Events,
+- Bounded Contexts.
+
+Всё это надстройка. Rich model — фундамент.
+
+## Постепенный переход anemic → rich
+
+Не надо переписывать всё сразу. Пошаговый подход:
+
+<Steps>
+<>
+**Найдите один инвариант.** «Нельзя подтвердить cancelled» — начните с него.
+</>
+<>
+**Добавьте метод в domain-класс.** `Order.confirm()`, с проверкой инварианта.
+</>
+<>
+**Замените setter на метод в use case.** Было `order.status = 'confirmed'; save()`. Стало `order.confirm(); save()`.
+</>
+<>
+**Уберите setter (сделайте private).** Через год — забудете, что раньше было по-другому.
+</>
+<>
+**Повторите для следующего инварианта.**
+</>
+</Steps>
+
+Rich model — не архитектурная революция. Это последовательность мелких refactoring'ов.
+
+## Как правильно: смена статуса через методы
+
+```python
+# Плохо: setter напрямую
+order.status = 'confirmed'
+await repo.save(order)
+
+# Хорошо: метод aggregate
+order.confirm()
+await repo.save(order)
+```
+
+Плюс:
+- Инвариант проверен.
+- События (если нужно) сгенерированы.
+- Логика централизована.
+
+## Как не надо
+
+### 1. Setter'ы для всего
+
+```python bad
+@dataclass
+class Order:
+    id: int
+    status: str
+    total: Decimal
+    customer_id: int
+    lines: list
+    # никаких методов, только dataclass с полями                          # [!code highlight]
+
+# использование:
+order = repo.find(1)
+order.status = 'confirmed'                # !! обход инвариантов          # [!code highlight]
+order.total = new_total
+```
+
+Ничего не защищено. Это `namedtuple` с изменяемостью — не Domain Model.
+
+### 2. Логика в Service, данные в Model — навсегда
+
+Если у сервиса растёт число методов «работать с order» и он превращается в 500 строк — сигнал, что модель должна быть rich. Не игнорируйте.
+
+### 3. Domain Model знает про infrastructure
+
+```python bad
+from app.infrastructure.db.session import get_session      # !!  # [!code highlight]
+
+class Order:
+    def confirm(self):
+        session = get_session()                              # !!  # [!code highlight]
+        session.add(self)
+        session.commit()
+```
+
+Rich не значит «содержит persistence». Rich Model **не знает** про БД, публикацию событий, HTTP. Инкапсулирует бизнес-правила и состояние.
+
+### 4. God Aggregate
+
+```python bad
+class Order:
+    def confirm(self): ...
+    def cancel(self): ...
+    def refund(self, amount): ...
+    def ship(self, address): ...
+    def track(self): ...
+    def calculate_shipping(self): ...
+    def apply_promotion(self, code): ...
+    def notify_customer(self): ...              # !! отправка email в aggregate  # [!code highlight]
+    def update_analytics(self): ...             # !! аналитика в aggregate         # [!code highlight]
+```
+
+Aggregate ≠ «класс, куда сваливаем всё, что касается заказа». `notify_customer` — не задача Order. Это side effect на `OrderConfirmed` — обработчик события.
+
+Правильно: aggregate содержит только бизнес-инварианты. Все остальные реакции — event handlers.
+
+## Trade-offs
+
+| Ситуация | Rich Model оправдан | Anemic + Service |
+|--|--|--|
+| Много инвариантов, сложные правила | ✓ | |
+| DDD с aggregate и domain events | ✓ | |
+| Долгоживущий сервис с богатым доменом | ✓ | |
+| Сервис-оркестратор без правил | | ✓ |
+| ETL / трансформация данных | | ✓ |
+| Простой CRUD | | ✓ |
+| Прототип на 2 недели | | ✓ |
+
+## В твоём же коде
+
+Анонимизированный микросервис — sitель без domain-модели. `Order` (для нас) — просто Pydantic-message из RabbitMQ. Всё поведение — в use case. Классический anemic-подход.
+
+Оправдан ли? В текущем виде — да:
+- Сервис — оркестратор.
+- Единственный «инвариант» — «характеристика без имени/значения пропускается» — техническая фильтрация, не domain rule.
+- Никаких сложных состояний.
+
+Когда пора вводить rich model:
+- Появится правило «нельзя стандартизировать позицию, если у неё уже есть normalized_data не старше 7 дней» — это доменный инвариант.
+- Появится `NormalizationBatch` aggregate с инвариантами количества/размера.
+- Появятся операции retry с состоянием.
+
+Пока — anemic честнее.
+
+## Дальнейшее чтение
+
+- **Martin Fowler.** [*AnemicDomainModel.*](https://martinfowler.com/bliki/AnemicDomainModel.html) 2003. Оригинальный пост.
+- **Eric Evans.** *Domain-Driven Design.* Part II — почему rich model критична для сложного домена.
+- **Vaughn Vernon.** *Implementing Domain-Driven Design.* Chapter 6-7 — Entity, VO как rich objects.
+- **Vladimir Khorikov.** *Unit Testing.* Chapter 4 — как rich model упрощает тестирование.
+- **Scott Wlaschin.** *Domain Modeling Made Functional.* Rich model через типы в функциональном стиле.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'anemic-vs-rich',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Anemic Domain Model — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Data-объекты без поведения, вся логика в отдельных Service классах', correct: true, explanation: 'Верно. Fowler назвал антипаттерном в 2003.' },
+          { id: 'b', label: 'Класс без свойств, только методы', correct: false, explanation: 'Мимо.' },
+          { id: 'c', label: 'Rich model с приватными полями', correct: false, explanation: 'Наоборот.' },
+          { id: 'd', label: 'Синоним Value Object', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'Тест: rich ли моя model?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Есть ли методы в классе?', correct: false, explanation: 'Наличие методов недостаточно.' },
+          { id: 'b', label: 'Можно ли извне поставить объект в невалидное состояние? Если нельзя — rich.', correct: true, explanation: 'Верно. Ключевое — защита инвариантов.' },
+          { id: 'c', label: 'Использует ли класс наследование?', correct: false, explanation: 'Ортогонально.' },
+          { id: 'd', label: 'Соответствует ли BaseModel Pydantic?', correct: false, explanation: 'Не связано.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Когда Anemic Domain Model оправдана?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Сервис-оркестратор без собственных бизнес-правил', correct: true, explanation: 'Верно.' },
+          { id: 'b', label: 'ETL/трансформация данных', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'Простой CRUD без инвариантов', correct: true, explanation: 'Верно.' },
+          { id: 'd', label: 'Сложный домен с 20+ инвариантов', correct: false, explanation: 'Наоборот, это точно Rich.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Как правильно менять статус в rich model?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'order.status = OrderStatus.CONFIRMED', correct: false, explanation: 'Setter обходит инварианты.' },
+          { id: 'b', label: 'order.confirm() — метод aggregate с проверкой инварианта', correct: true, explanation: 'Верно. Логика централизована и защищена.' },
+          { id: 'c', label: 'service.confirm_order(order)', correct: false, explanation: 'Возврат к anemic.' },
+          { id: 'd', label: 'Через repository', correct: false, explanation: 'Repository не должен менять состояние.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Что НЕ должно быть в aggregate?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Отправка email', correct: true, explanation: 'Верно. Это side effect на событие.' },
+          { id: 'b', label: 'Загрузка/сохранение в БД', correct: true, explanation: 'Верно. Это задача repository.' },
+          { id: 'c', label: 'Публикация в брокер', correct: true, explanation: 'Верно. Через events + application service.' },
+          { id: 'd', label: 'Проверка бизнес-инвариантов', correct: false, explanation: 'Это как раз то, что должно быть.' },
+        ],
+      },
+    ],
+  }}
+/>

@@ -2,28 +2,421 @@
 title: 'Mappers и изоляция ORM'
 order: 14
 level: 4
-status: draft
-description: 'Как удержать ORM за границей domain. Data Mapper vs Active Record. Мапперы на SQLAlchemy.'
+status: published
+description: 'Data Mapper vs Active Record. Как удержать SQLAlchemy за границей domain. Imperative mapping. Проблемы async lazy loading.'
 tldr:
-  - 'ORM — infrastructure detail. Domain не должен наследоваться от Base.'
-  - 'Data Mapper (Fowler): отдельный класс переводит domain ↔ ORM. Active Record — обратное.'
-  - 'В SQLAlchemy 2.x возможен «imperative mapping» — domain-класс не касается декораторов.'
-  - 'Цена: код маппера. Выгода: полная изоляция domain, тестируемость.'
+  - 'ORM — infrastructure detail. Domain-класс не должен наследоваться от Base, содержать Mapped-поля или знать про SQL.'
+  - 'Data Mapper (Fowler): отдельный класс переводит domain ↔ ORM. Active Record — обратная, но связывает domain с БД.'
+  - 'SQLAlchemy 2.x поддерживает imperative mapping — domain остаётся чистым, mapping в отдельном файле.'
+  - 'Async lazy loading — граната. selectinload обязателен, если нужны child entities.'
 sources:
   - fowler-poeaa
   - khorikov-unit-testing
   - percival-cosmic-python
-tags: [orm, mapper, active-record, data-mapper]
+  - vernon-implementing-ddd
+tags: [orm, mapper, active-record, data-mapper, sqlalchemy, isolation]
 ---
 
-## В разработке
+import Quiz from '../../components/interactive/Quiz/index.tsx';
 
-Готова к волне 4.
+## Зачем эта глава
 
-Темы:
+Каждый второй DDD-туториал на Python выглядит так:
 
-- Data Mapper vs Active Record: где применять.
-- SQLAlchemy imperative mapping (registry.map_imperatively).
-- Как писать маппер: to_domain / to_orm.
-- Проблемы lazy loading в async — почему selectinload обязателен.
-- Cosmic Python (Percival & Gregory) как справочник.
+```python
+class Order(Base):
+    __tablename__ = 'orders'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    total: Mapped[Decimal]
+
+    def confirm(self):
+        self.status = 'confirmed'
+```
+
+Красиво. Работает. Тесты и запросы через ORM. Domain и infrastructure слились в одну сущность. Это **Active Record** — валидный паттерн, но не совместимый с чистым Hexagonal/Onion/Clean.
+
+Разберём, что теряется, что выигрывается, и как правильно оформить mapping, если хотим держать domain чистым.
+
+## Active Record
+
+<Definition term="Active Record" en="активная запись" source="Fowler, PoEAA, 2002">
+Объект, представляющий строку таблицы. Содержит и данные, и persistence-логику. `order.save()`, `Order.find_by_id(id)` — методы на самом aggregate.
+</Definition>
+
+Классический пример — Django ORM, Ruby on Rails, Ecto (Elixir):
+
+```python
+class Order(Model):
+    total = DecimalField()
+    status = CharField()
+
+    def confirm(self):
+        self.status = 'confirmed'
+        self.save()
+
+# использование:
+order = Order.objects.get(id=1)
+order.confirm()
+```
+
+**Плюсы:**
+- Быстрое написание. Один класс = вся сущность.
+- Понятно новичкам.
+- CRUD пишется в 3 строки.
+
+**Минусы:**
+- Domain-класс наследуется от ORM-класса. Правило зависимостей нарушено.
+- Domain-инварианты защитить сложно — persistence логика их не проверяет.
+- Тестировать без БД нельзя.
+- Смена ORM = переписать всё.
+
+Active Record хорош для CRUD-приложений с простым доменом. Для сложного домена и Clean Architecture — не подходит.
+
+## Data Mapper
+
+<Definition term="Data Mapper" en="преобразователь данных" source="Fowler, PoEAA, 2002">
+Слой, который переводит объекты domain-модели в реляционную БД и обратно, не позволяя ни одной стороне знать о другой.
+</Definition>
+
+Domain-класс — чистый Python:
+
+```python title="app/domain/order.py"
+from dataclasses import dataclass, field
+from decimal import Decimal
+from enum import Enum
+
+class OrderStatus(Enum):
+    DRAFT = 'draft'
+    PLACED = 'placed'
+    CONFIRMED = 'confirmed'
+
+@dataclass
+class Order:
+    id: int | None                                # None до save
+    customer_id: int
+    total: Decimal
+    status: OrderStatus = OrderStatus.DRAFT
+    _events: list = field(default_factory=list)
+
+    def confirm(self) -> None:
+        if self.status is not OrderStatus.PLACED:
+            raise DomainError(f'cannot confirm order in state {self.status}')
+        self.status = OrderStatus.CONFIRMED
+        self._events.append(OrderConfirmed(order_id=self.id))
+```
+
+ORM-модель — отдельный класс в infrastructure:
+
+```python title="app/infrastructure/db/models.py"
+from sqlalchemy.orm import Mapped, mapped_column, DeclarativeBase
+
+class Base(DeclarativeBase):
+    pass
+
+class OrderRow(Base):
+    __tablename__ = 'orders'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int]
+    total: Mapped[Decimal]
+    status: Mapped[str]
+```
+
+Mapper — тонкий:
+
+```python title="app/infrastructure/db/mappers.py"
+def to_domain(row: OrderRow) -> Order:
+    return Order(
+        id=row.id,
+        customer_id=row.customer_id,
+        total=row.total,
+        status=OrderStatus(row.status),
+    )
+
+def to_orm(order: Order) -> OrderRow:
+    return OrderRow(
+        id=order.id,
+        customer_id=order.customer_id,
+        total=order.total,
+        status=order.status.value,
+    )
+```
+
+Repository использует mapper:
+
+```python title="app/infrastructure/db/postgres_order_repository.py"
+class PostgresOrderRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_by_id(self, order_id: int) -> Order | None:
+        row = await self._session.get(OrderRow, order_id)
+        return to_domain(row) if row else None
+
+    async def save(self, order: Order) -> None:
+        row = to_orm(order)
+        await self._session.merge(row)
+```
+
+**Плюсы:**
+- Domain — чистый, тестируется без БД.
+- Замена SQLAlchemy — правится только infrastructure слой.
+- Инварианты домена защищены — они не могут быть нарушены через ORM.
+
+**Минусы:**
+- Дублирование: `Order` и `OrderRow` со схожими полями.
+- Mapper нужно поддерживать.
+- Больше кода.
+
+## SQLAlchemy Imperative Mapping
+
+SQLAlchemy 2.x позволяет мапить plain-классы без наследования от `Base`. Компромисс: domain остаётся чистым, но появляется runtime-магия.
+
+```python title="app/domain/order.py"
+# Чистый Python, никакого SQLAlchemy
+@dataclass
+class Order:
+    id: int | None
+    customer_id: int
+    total: Decimal
+    status: OrderStatus = OrderStatus.DRAFT
+```
+
+```python title="app/infrastructure/db/mapping.py"
+from sqlalchemy import Table, Column, Integer, Numeric, String, MetaData
+from sqlalchemy.orm import registry
+
+from app.domain.order import Order
+
+metadata = MetaData()
+mapper_registry = registry(metadata=metadata)
+
+orders_table = Table(
+    'orders',
+    metadata,
+    Column('id', Integer, primary_key=True),
+    Column('customer_id', Integer, nullable=False),
+    Column('total', Numeric, nullable=False),
+    Column('status', String(20), nullable=False),
+)
+
+mapper_registry.map_imperatively(Order, orders_table)     # [!code highlight]
+```
+
+Теперь `Order` сохраняется через `session.add(order)`, но domain-класс не знает про SQLAlchemy.
+
+**Плюсы:**
+- Domain чистый.
+- Не надо писать mapper вручную.
+- SQLAlchemy features работают (identity map, change tracking).
+
+**Минусы:**
+- Enum-конверсия и сложные типы требуют custom TypeDecorator.
+- `_events` (для domain events) SQLAlchemy пытается смапить как поле — нужен `exclude_properties`.
+- Дебажить тяжелее — mapping в другом файле.
+
+Percival и Gregory в [*Architecture Patterns with Python*](https://www.cosmicpython.com/) активно используют imperative mapping — рекомендую посмотреть их пример.
+
+## Async lazy loading — граната
+
+Одна из самых частых ошибок при переходе на `AsyncSession` — забыть про lazy loading.
+
+```python bad
+class OrderRow(Base):
+    __tablename__ = 'orders'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lines: Mapped[list['OrderLineRow']] = relationship()   # [!code highlight]
+
+async def find_order(session, order_id):
+    order = await session.get(OrderRow, order_id)
+    for line in order.lines:                                # !! MissingGreenlet    # [!code highlight]
+        ...
+```
+
+`order.lines` пытается лениво загрузить `OrderLineRow`. В async-контексте это невозможно — SQLAlchemy бросает `MissingGreenlet`.
+
+Решение: **eager loading** через `selectinload` или `joinedload`.
+
+```python
+from sqlalchemy.orm import selectinload
+
+async def find_order(session, order_id):
+    stmt = (
+        select(OrderRow)
+        .where(OrderRow.id == order_id)
+        .options(selectinload(OrderRow.lines))     # [!code highlight]
+    )
+    result = await session.execute(stmt)
+    order = result.scalar_one_or_none()
+```
+
+**Правило для aggregate:** repository всегда возвращает **полностью загруженный aggregate root** со всеми child entities. Клиент не должен думать про lazy loading — этой абстракции у него нет.
+
+## Как не надо
+
+### 1. Domain наследуется от Base
+
+```python bad title="app/domain/order.py"
+from sqlalchemy.orm import Mapped, mapped_column                          # !!  # [!code highlight]
+from app.infrastructure.db.base import Base                                # !!
+
+class Order(Base):                                                         # [!code highlight]
+    __tablename__ = 'orders'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    total: Mapped[Decimal]
+
+    def confirm(self):
+        self.status = 'confirmed'
+```
+
+Domain знает про SQLAlchemy. Правило зависимостей нарушено. Тесты требуют настраивать `AsyncSession`. Смена ORM = переписать domain.
+
+Правильно: `Order` — чистый Python. Mapping отдельно.
+
+### 2. Repository возвращает ORM-модель
+
+```python bad
+class OrderRepository:
+    async def find_by_id(self, id) -> OrderRow:               # !!    # [!code highlight]
+        row = await self._session.get(OrderRow, id)
+        return row
+
+# use case:
+order = await orders.find_by_id(1)
+order.status = 'confirmed'                                    # !!    # [!code highlight]
+```
+
+Use case работает с ORM-моделью. Меняет поле напрямую — обходя доменные инварианты. `Order.confirm()` (защита состояния) вообще нет.
+
+Правильно: Repository возвращает domain `Order`, use case работает с ним.
+
+### 3. Mapper в domain-слое
+
+```python bad title="app/domain/order.py"
+class Order:
+    @classmethod
+    def from_row(cls, row: OrderRow) -> 'Order':               # !!  # [!code highlight]
+        return cls(id=row.id, total=row.total, ...)
+
+    def to_row(self) -> OrderRow:                              # !!  # [!code highlight]
+        return OrderRow(id=self.id, total=self.total, ...)
+```
+
+`Order` знает про `OrderRow`. Domain импортирует infrastructure. Правило зависимостей снова нарушено.
+
+Правильно: mapper — отдельный модуль в infrastructure, знает про оба слоя, оба слоя не знают про него.
+
+### 4. Lazy loading в async
+
+Уже разобрали выше. Всегда `selectinload`/`joinedload` для child entities aggregate.
+
+### 5. N+1 запрос в use case
+
+```python bad
+async def execute(self, cmd):
+    orders = await self._orders.find_all_for_customer(cmd.customer_id)
+    for order in orders:
+        customer = await self._customers.find_by_id(order.customer_id)   # !!  # [!code highlight]
+```
+
+Классический N+1. Один запрос на orders, N запросов на customers.
+
+Правильно:
+- Один запрос за customers by IDs.
+- Или query object / specification, чтобы Repository мог оптимизировать.
+- Или (лучше) — вообще не делать так: подгружать customer при первой загрузке, если это нужно use case'у.
+
+## Trade-offs
+
+| Ситуация | Active Record | Data Mapper (ручной) | Imperative Mapping |
+|--|--|--|--|
+| CRUD-приложение, простой домен | ✓ | | |
+| Сложный домен, много инвариантов | | ✓ | ✓ |
+| Нужны быстрые unit-тесты без БД | | ✓ | ✓ |
+| Хочется минимум кода | ✓ | | (тоже) |
+| Django/Rails | ✓ | | |
+| SQLAlchemy Async | | ✓ | ✓ |
+
+## В твоём же коде
+
+Анонимизированный микросервис использует Data Mapper неявно: SQLAlchemy `Base`-модель `TenderPositionAttributes` живёт в `infrastructure/db/models.py`, domain-модели нет (сервис-оркестратор).
+
+Если бы domain появился, разумный путь — Imperative Mapping. Domain — plain dataclass, mapping в отдельном файле, никаких `Mapped`-полей в бизнес-коде.
+
+Что важно для case study:
+- Не поддавайтесь искушению добавить бизнес-логику в `TenderPositionAttributes` (ORM-модель). Инварианты — в domain-классе.
+- Repository возвращает domain-объект, не Row.
+
+## Дальнейшее чтение
+
+- **Martin Fowler.** *Patterns of Enterprise Application Architecture.* Chapter 10 — Data Mapper, Active Record, Table Data Gateway.
+- **SQLAlchemy Docs.** [*Imperative Mapping.*](https://docs.sqlalchemy.org/en/20/orm/mapping_styles.html#imperative-mapping) Официальная документация.
+- **Harry Percival, Bob Gregory.** *Architecture Patterns with Python.* Chapter 3 — Repository + imperative mapping. Обязательное чтение для Python-разработчика.
+- **SQLAlchemy Docs.** [*ORM Querying Guide — Loading Techniques.*](https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html) selectinload, joinedload.
+- **Vladimir Khorikov.** *Unit Testing.* Chapter 8 — почему mapping слой критичен для тестируемости.
+
+## Проверьте себя
+
+<Quiz
+  client:visible
+  config={{
+    id: 'mappers-and-orm',
+    questions: [
+      {
+        id: 'q1',
+        prompt: 'Domain-класс наследуется от SQLAlchemy Base. Что не так?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Работает медленно', correct: false, explanation: 'Performance не главная проблема.' },
+          { id: 'b', label: 'Domain теперь зависит от SQLAlchemy — нарушение правила зависимостей', correct: true, explanation: 'Верно. Правило зависимостей.' },
+          { id: 'c', label: 'Нельзя добавить методы', correct: false, explanation: 'Можно.' },
+          { id: 'd', label: 'ORM-модели не поддерживают dataclass', correct: false, explanation: 'Поддерживают.' },
+        ],
+      },
+      {
+        id: 'q2',
+        prompt: 'В async SQLAlchemy при обращении к order.lines (relationship) бросается MissingGreenlet. Почему?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'SQLAlchemy не поддерживает async', correct: false, explanation: 'Поддерживает.' },
+          { id: 'b', label: 'Lazy loading пытается сделать sync-запрос из async-контекста, что запрещено', correct: true, explanation: 'Верно. Нужен eager loading через selectinload/joinedload.' },
+          { id: 'c', label: 'Нужно установить greenlet вручную', correct: false, explanation: 'Мимо.' },
+          { id: 'd', label: 'Session не открыта', correct: false, explanation: 'Не всегда, но не главная причина.' },
+        ],
+      },
+      {
+        id: 'q3',
+        prompt: 'Что делает Data Mapper?',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Кэширует запросы', correct: false, explanation: 'Не про кэш.' },
+          { id: 'b', label: 'Переводит между domain-объектами и БД, не позволяя ни одной стороне знать о другой', correct: true, explanation: 'Верно.' },
+          { id: 'c', label: 'Автоматически создаёт схему БД', correct: false, explanation: 'Это миграции.' },
+          { id: 'd', label: 'Реализует Unit of Work', correct: false, explanation: 'Разные роли.' },
+        ],
+      },
+      {
+        id: 'q4',
+        prompt: 'Imperative Mapping в SQLAlchemy — это...',
+        kind: 'single',
+        choices: [
+          { id: 'a', label: 'Реляционный маппинг из ORM в SQL', correct: false, explanation: 'Слишком общее.' },
+          { id: 'b', label: 'Способ мапить plain-класс на таблицу без наследования от Base', correct: true, explanation: 'Верно. map_imperatively(Order, orders_table).' },
+          { id: 'c', label: 'Синхронный режим ORM', correct: false, explanation: 'Не про sync/async.' },
+          { id: 'd', label: 'Alternate name для Data Mapper pattern', correct: false, explanation: 'Не одно и то же.' },
+        ],
+      },
+      {
+        id: 'q5',
+        prompt: 'Repository возвращает OrderRow (ORM-модель). Что плохо?',
+        kind: 'multiple',
+        choices: [
+          { id: 'a', label: 'Use case работает с ORM напрямую, обходя доменные инварианты', correct: true, explanation: 'Верно.' },
+          { id: 'b', label: 'ORM-модель не может пережить закрытие сессии (detached instance)', correct: true, explanation: 'Верно, часто источник багов.' },
+          { id: 'c', label: 'Правило зависимостей: application знает про infrastructure', correct: true, explanation: 'Верно.' },
+          { id: 'd', label: 'Repository работает быстрее', correct: false, explanation: 'Не быстрее.' },
+        ],
+      },
+    ],
+  }}
+/>
